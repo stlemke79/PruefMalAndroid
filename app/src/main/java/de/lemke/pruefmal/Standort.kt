@@ -190,7 +190,7 @@ fun FahrzeugAbgabeDialog(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
 // MARK: Reiter „Standorte“
 
 @Composable
-fun StandorteAnsicht(ort: String, onFahrzeug: (Fahrzeug) -> Unit) {
+fun StandorteAnsicht(ort: String, mitAuswahl: Boolean = true, kopf: (@Composable () -> Unit)? = null, onFahrzeug: (Fahrzeug) -> Unit) {
     val ctx = LocalContext.current
     val store = remember { Store.get(ctx) }
     val ui = remember { ctx.getSharedPreferences("ui", Context.MODE_PRIVATE) }
@@ -199,6 +199,7 @@ fun StandorteAnsicht(ort: String, onFahrzeug: (Fahrzeug) -> Unit) {
     var empfaengerDialog by remember { mutableStateOf(false) }
     var fokus by remember { mutableStateOf<String?>(null) }
 
+    if (!mitAuswahl) alleOrte = ort.isEmpty()      // Lagerort kommt von außen ("" = alle)
     val liste = store.daten.fahrzeuge.filter { alleOrte || it.lagerort == ort }
         .sortedWith(compareBy({ it.standort.amLagerort }, { it.lagerort }, { it.name }))
     val pins = liste.filter { !it.standort.amLagerort && it.standort.hatKoordinaten }
@@ -236,7 +237,8 @@ fun StandorteAnsicht(ort: String, onFahrzeug: (Fahrzeug) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val breit = maxWidth >= 700.dp
         LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            item {
+            if (kopf != null) item { kopf() }
+            if (mitAuswahl) item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(!alleOrte, { alleOrte = false; ui.edit().putBoolean("standorteAlle", false).apply() }, label = { Text(ort) })
                     Spacer(Modifier.width(6.dp))

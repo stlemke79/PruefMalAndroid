@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -73,37 +74,22 @@ fun App() {
 
     PruefMalTheme(darstellung) {
         val d = store.daten
-        var ort by rememberSaveable { mutableStateOf(ui.getString("ort", "") ?: "") }
-        if (d.lagerorte.isNotEmpty() && ort !in d.lagerorte) ort = d.lagerorte.first()
-        LaunchedEffect(ort) { ui.edit().putString("ort", ort).apply() }
-        var reiter by rememberSaveable { mutableStateOf("kalmat") }
-        val fahrzeuge = d.fahrzeuge.filter { it.lagerort == ort }
-        if (reiter.startsWith("fz:") && fahrzeuge.none { "fz:" + it.id == reiter }) reiter = "kalmat"
-
-        // Dialog-Zustände
-        var geraetEdit by remember { mutableStateOf<Pair<Geraet, Boolean>?>(null) }
-        var feuerEdit by remember { mutableStateOf<Pair<Feuerloescher, Boolean>?>(null) }
-        var fahrzeugEdit by remember { mutableStateOf<Fahrzeug?>(null) }
-        var fristEdit by remember { mutableStateOf<Pair<Fahrzeug, Frist>?>(null) }
-        var neuesFahrzeug by remember { mutableStateOf(false) }
-        var neuerOrt by remember { mutableStateOf(false) }
-        var ortLoeschen by remember { mutableStateOf(false) }
-        var syncOffen by remember { mutableStateOf(false) }
-        var backupOffen by remember { mutableStateOf(false) }
-        var fzExport by remember { mutableStateOf(false) }
-        var kalenderOffen by remember { mutableStateOf(false) }
-        var darstellungOffen by remember { mutableStateOf(false) }
+        val a = remember { Aktionen(store) }
+        var ort by rememberSaveable { mutableStateOf(ui.getString("lagerFilter", "") ?: "") }   // "" = alle
+        if (ort.isNotEmpty() && ort !in d.lagerorte) ort = ""
+        LaunchedEffect(ort) { ui.edit().putString("lagerFilter", ort).apply() }
+        var tab by rememberSaveable { mutableIntStateOf(ui.getInt("tab", 0)) }
+        LaunchedEffect(tab) { ui.edit().putInt("tab", tab).apply() }
+        var seite by rememberSaveable { mutableStateOf(ui.getString("seite", "uebersicht") ?: "uebersicht") }
+        LaunchedEffect(seite) { ui.edit().putString("seite", seite).apply() }
         var importPaket by remember { mutableStateOf<Import.Paket?>(null) }
         var meldung by remember { mutableStateOf<String?>(null) }
-        var fotoGross by remember { mutableStateOf<Bitmap?>(null) }
-        var menue by remember { mutableStateOf(false) }
 
         // Benachrichtigungen erlauben (Android 13+)
         val benachrichtigung = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
         LaunchedEffect(Unit) {
             if (Build.VERSION.SDK_INT >= 33 && !Erinnerungen.darf(ctx)) benachrichtigung.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-
         val importWahl = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) thread {
                 val e = Import.lesen(ctx, uri)
@@ -115,261 +101,329 @@ fun App() {
                 }
             }
         }
+        androidx.activity.compose.BackHandler(a.fahrzeugOffen != null) { a.fahrzeugOffen = null }
 
-        fun zielOeffnen(z: Ziel) {
-            when (z) {
-                is Ziel.GeraetZiel -> geraetEdit = (d.geraete.firstOrNull { it.id == z.g.id } ?: z.g) to false
-                is Ziel.FeuerZiel -> feuerEdit = (d.feuerloescher.firstOrNull { it.id == z.f.id } ?: z.f) to false
-                is Ziel.FristZiel -> d.fahrzeuge.firstOrNull { it.id == z.fahrzeugId }?.let { fz ->
-                    fristEdit = fz to (fz.fristen.firstOrNull { it.id == z.frist.id } ?: z.frist)
-                }
-            }
-        }
-
-        fun exportieren(pdf: Boolean) {
-            val tab: ExportTabelle = when {
-                reiter == "plan" -> Export.plan("$ort - Prüfplan", d.termine(ort))
-                reiter == "standorte" -> {
-                    val alle = ui.getBoolean("standorteAlle", false)
-                    Export.standorte(if (alle) "Alle Lagerorte" else ort, d.fahrzeuge.filter { alle || it.lagerort == ort })
-                }
-                reiter == "feuer" -> Export.feuer(ort, d.feuerloescher.filter { it.lagerort == ort })
-                reiter.startsWith("fz:") -> Export.fahrzeug(fahrzeuge.first { "fz:" + it.id == reiter })
-                else -> Export.kalmat(ort, d.geraete.filter { it.lagerort == ort }.sortedBy { it.naechstePruefung?.index ?: Int.MAX_VALUE })
-            }
-            thread {
-                try {
-                    val f = if (pdf) Export.pdf(ctx, tab) else Export.csv(ctx, tab)
-                    haupt.post { Export.teilen(ctx, f) }
-                } catch (e: Exception) {
-                    haupt.post { meldung = "Export fehlgeschlagen: ${e.localizedMessage}" }
-                }
-            }
-        }
-
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            floatingActionButton = {
-                if (ort.isNotEmpty() && (reiter == "kalmat" || reiter == "feuer")) {
-                    FloatingActionButton(
-                        onClick = {
-                            if (reiter == "kalmat") geraetEdit = Geraet(lagerort = ort) to true
-                            else feuerEdit = Feuerloescher(lagerort = ort) to true
-                        },
-                        containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary
-                    ) { Icon(Icons.Filled.Add, if (reiter == "kalmat") "Neues Material" else "Neuer Feuerlöscher") }
-                }
-            }
-        ) { pad ->
-            Column(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding()).navigationBarsPadding()) {
-                // Kopf: Lagerort mittig, Menü rechts
-                Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-                    if (store.syncStatus != null && Sync.aktiv(ctx)) {
-                        IconButton(onClick = { syncOffen = true }, modifier = Modifier.align(Alignment.CenterStart)) {
-                            Icon(Icons.Filled.Sync, "Abgleich", tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                    if (d.lagerorte.isNotEmpty()) {
-                        LagerortChip(ort, d, Modifier.align(Alignment.Center), onWahl = { ort = it }, onNeu = { neuerOrt = true }, onLoeschen = {
-                            if (store.ortIstLeer(ort)) ortLoeschen = true
-                            else meldung = "„$ort“ enthält noch Einträge. Erst Material, Feuerlöscher und Fahrzeuge löschen."
-                        })
-                    }
-                    Box(Modifier.align(Alignment.CenterEnd)) {
-                        IconButton(onClick = { menue = true }) { Icon(Icons.Filled.MoreVert, "Menü") }
-                        DropdownMenu(menue, { menue = false }) {
-                            val an = ort.isNotEmpty()
-                            MenuEintrag("Als PDF exportieren", Icons.Filled.PictureAsPdf, an) { menue = false; exportieren(true) }
-                            MenuEintrag("Als CSV exportieren", Icons.Filled.TableChart, an) { menue = false; exportieren(false) }
-                            MenuEintrag("Termine als .ics (Outlook)", Icons.Filled.Event, an) {
-                                menue = false
-                                thread { val f = Export.ics(ctx, d.termine(ort)); haupt.post { Export.teilen(ctx, f) } }
-                            }
-                            MenuEintrag("Fahrzeuge exportieren …", Icons.Filled.LocalShipping, an) { menue = false; fzExport = true }
-                            HorizontalDivider()
-                            MenuEintrag("Importieren (Excel, CSV, PDF)", Icons.Filled.FileOpen) { menue = false; importWahl.launch(arrayOf("*/*")) }
-                            val n = store.letzterImportAnzahl
-                            if (n > 0) MenuEintrag("Letzten Import rückgängig ($n)", Icons.AutoMirrored.Filled.Undo) {
-                                menue = false; store.importRueckgaengig(); meldung = "Letzter Import wurde entfernt."
-                            }
-                            HorizontalDivider()
-                            MenuEintrag("Abgleich mit iPhone/iPad", Icons.Filled.Sync) { menue = false; syncOffen = true }
-                            MenuEintrag("Backup", Icons.Filled.Backup) { menue = false; backupOffen = true }
-                            MenuEintrag("Kalender", Icons.Filled.CalendarMonth) { menue = false; kalenderOffen = true }
-                            MenuEintrag("Darstellung", Icons.Filled.DarkMode) { menue = false; darstellungOffen = true }
-                        }
+        CompositionLocalProvider(LokaleAktionen provides a) {
+            BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                val breit = maxWidth >= 840.dp
+                val einstellungen = @Composable {
+                    EinstellungenSeite(ort, { importWahl.launch(arrayOf("*/*")) }, darstellung) {
+                        darstellung = it; ui.edit().putString("darstellung", it).apply()
                     }
                 }
-
-                if (d.lagerorte.isEmpty()) {
-                    Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Icon(Icons.Filled.Warehouse, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(64.dp))
+                when {
+                    d.lagerorte.isEmpty() -> Column(
+                        Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Filled.Verified, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(64.dp))
                         Text("Willkommen bei PrüfMal", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp))
                         Text("Lege zuerst einen Lagerort an (z. B. ELKO) oder importiere eine Liste.", textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 20.dp))
-                        Button(onClick = { neuerOrt = true }) { Icon(Icons.Filled.Add, null); Text(" Lagerort anlegen") }
+                        Button(onClick = { a.neuerOrt = true }) { Icon(Icons.Filled.Add, null); Text(" Lagerort anlegen") }
                         OutlinedButton(onClick = { importWahl.launch(arrayOf("*/*")) }, modifier = Modifier.padding(top = 8.dp)) { Text("Liste importieren") }
-                        TextButton(onClick = { syncOffen = true }, modifier = Modifier.padding(top = 8.dp)) { Text("Daten vom iPhone/iPad holen") }
                     }
-                } else {
-                    // Reiter
-                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                        item { ReiterChip("Prüfplan", Icons.Filled.CalendarMonth, reiter == "plan", d.termine(ort).count { it.status == Status.UEBERFAELLIG || it.status == Status.FAELLIG }) { reiter = "plan" } }
-                        item { ReiterChip("Standorte", Icons.Filled.Map, reiter == "standorte", 0) { reiter = "standorte" } }
-                        item { ReiterChip("Kal-Mat", Icons.Filled.Build, reiter == "kalmat", d.geraete.count { it.lagerort == ort && it.istFaellig }) { reiter = "kalmat" } }
-                        item { ReiterChip("Feuerlöscher", Icons.Filled.LocalFireDepartment, reiter == "feuer", d.feuerloescher.count { it.lagerort == ort && it.istFaellig }) { reiter = "feuer" } }
-                        items(fahrzeuge, key = { it.id }) { fz ->
-                            ReiterChip(fz.anzeigeName, Icons.Filled.LocalShipping, reiter == "fz:" + fz.id, fz.faelligAnzahl) { reiter = "fz:" + fz.id }
-                        }
-                        item { ReiterChip("Fahrzeug", Icons.Filled.Add, false, 0) { neuesFahrzeug = true } }
-                    }
-                    Box(Modifier.weight(1f)) {
+                    breit -> TabletAnsicht(ort, { ort = it }, seite, { seite = it; a.fahrzeugOffen = null }, einstellungen)
+                    else -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                        val offen = a.fahrzeugOffen
                         when {
-                            reiter == "plan" -> PlanAnsicht(ort, ::zielOeffnen) { kalenderOffen = true }
-                            reiter == "standorte" -> StandorteAnsicht(ort) { fz ->
-                                if (fz.lagerort != ort) ort = fz.lagerort
-                                reiter = "fz:" + fz.id
-                            }
-                            reiter == "feuer" -> FeuerListe(ort) { feuerEdit = it to false }
-                            reiter.startsWith("fz:") -> fahrzeuge.firstOrNull { "fz:" + it.id == reiter }?.let { fz ->
-                                FahrzeugAnsicht(fz, onBearbeiten = { fahrzeugEdit = fz }, onFrist = { fr -> fristEdit = fz to fr })
-                            }
-                            else -> KalMatListe(ort, onBearbeiten = { geraetEdit = it to false }, onFoto = { id ->
-                                thread { val b = Fotos.laden(ctx, id); haupt.post { fotoGross = b } }
-                            })
+                            offen != null && tab != 3 -> FahrzeugSeite(offen) { a.fahrzeugOffen = null }
+                            tab == 0 -> UebersichtSeite(ort) { ort = it }
+                            tab == 1 -> BestandSeite(ort, { ort = it })
+                            tab == 2 -> StandorteAnsicht(ort, mitAuswahl = false, kopf = {
+                                Column {
+                                    GrosserTitel("Standorte")
+                                    Box(Modifier.padding(vertical = 8.dp)) { LagerChips(ort, d.lagerorte) { ort = it } }
+                                }
+                            }) { fz -> a.fahrzeugOffen = fz.id }
+                            else -> einstellungen()
                         }
+                        TabLeiste(tab, d.uebersicht(ort.ifEmpty { null }).count { it.status == Status.UEBERFAELLIG },
+                            Modifier.align(Alignment.BottomCenter)) { tab = it; a.fahrzeugOffen = null }
                     }
                 }
+                ToastAnzeige(a.toast, Modifier.align(Alignment.BottomCenter).padding(bottom = 110.dp))
             }
-        }
 
-        // MARK: Dialoge
-        geraetEdit?.let { e -> key(e.first.id) { GeraetEditor(e.first, e.second) { geraetEdit = null } } }
-        feuerEdit?.let { e -> key(e.first.id) { FeuerEditor(e.first, e.second) { feuerEdit = null } } }
-        fahrzeugEdit?.let { fz -> FahrzeugEditor(fz) { fahrzeugEdit = null } }
-        fristEdit?.let { e -> key(e.first.id + e.second.id) { FristEditor(e.first, e.second) { fristEdit = null } } }
-        fotoGross?.let { FotoVollbild(it) { fotoGross = null } }
-
-        if (neuesFahrzeug) FahrzeugNeuDialog(ort) { fz ->
-            neuesFahrzeug = false
-            if (fz != null) { store.fahrzeugSpeichern(fz); reiter = "fz:" + fz.id }
-        }
-        if (neuerOrt) TextEingabeDialog("Neuer Lagerort", "Name des Lagerorts (z. B. ELKO)", knopf = "Anlegen",
-            onFertig = { n ->
-                if (store.ortAnlegen(n)) { ort = n.trim(); reiter = "kalmat" } else meldung = "Lagerort „$n“ gibt es schon."
-                neuerOrt = false
-            }, onAbbrechen = { neuerOrt = false })
-        if (ortLoeschen) BestaetigenDialog("Lagerort löschen?", "„$ort“ wird entfernt.", "Löschen",
-            { store.ortLoeschen(ort); ortLoeschen = false }, { ortLoeschen = false })
-        importPaket?.let { p ->
-            ImportDialog(p, ort, onFertig = { ziel, info ->
-                importPaket = null
-                if (ziel != null) {
-                    ort = ziel
-                    reiter = when {
-                        p.fahrzeug != null -> "fz:" + (store.daten.fahrzeuge.lastOrNull { it.lagerort == ziel && it.name == p.fahrzeug.name }?.id ?: "")
-                        p.istFeuer -> "feuer"
-                        else -> "kalmat"
-                    }
-                    meldung = info
+            // MARK: Dialoge (einmal an der Wurzel)
+            a.geraetEdit?.let { e -> key(e.first.id) { GeraetEditor(e.first, e.second) { a.geraetEdit = null } } }
+            a.feuerEdit?.let { e -> key(e.first.id) { FeuerEditor(e.first, e.second) { a.feuerEdit = null } } }
+            a.fahrzeugEdit?.let { v -> key(v.id) { FahrzeugEditor(v) { a.fahrzeugEdit = null } } }
+            a.fristEdit?.let { e ->
+                val v = d.fahrzeuge.firstOrNull { it.id == e.first.id } ?: e.first
+                key(v.id + e.second.id) { FristEditor(v, e.second) { a.fristEdit = null } }
+            }
+            a.fristAbgabe?.let { e ->
+                val v = d.fahrzeuge.firstOrNull { it.id == e.first.id } ?: e.first
+                FahrzeugAbgabeDialog(v, e.second) { a.fristAbgabe = null }
+            }
+            a.kalAbgabe?.let { g -> AbgabeDialog({ o -> a.kalAbgeben(g, o); a.kalAbgabe = null }, { a.kalAbgabe = null }) }
+            a.feuerAbgabe?.let { f -> AbgabeDialog({ o -> a.feuerAbgabeSichern(f, o); a.feuerAbgabe = null }, { a.feuerAbgabe = null }) }
+            a.neuesFahrzeugOrt?.let { o ->
+                FahrzeugNeuDialog(o) { fz ->
+                    a.neuesFahrzeugOrt = null
+                    if (fz != null) { store.fahrzeugSpeichern(fz); a.fahrzeugOffen = fz.id; a.meldung("Angelegt: ${fz.name} ($o)") }
                 }
-            })
-        }
-        if (syncOffen) SyncDialog { syncOffen = false }
-        if (backupOffen) BackupDialog { backupOffen = false }
-        if (fzExport) FahrzeugExportDialog(ort) { tab, pdf ->
-            fzExport = false
-            if (tab != null) thread {
-                try {
-                    val f = if (pdf) Export.pdf(ctx, tab) else Export.csv(ctx, tab)
-                    haupt.post { Export.teilen(ctx, f) }
-                } catch (e: Exception) { haupt.post { meldung = "Export fehlgeschlagen." } }
             }
-        }
-        if (kalenderOffen) KalenderDialog(ort) { kalenderOffen = false }
-        if (darstellungOffen) {
-            AlertDialog(
-                onDismissRequest = { darstellungOffen = false },
-                title = { Text("Darstellung") },
-                text = {
-                    Column {
-                        listOf("system" to "Wie System", "hell" to "Hell", "dunkel" to "Dunkel").forEach { (k, t) ->
-                            Row(Modifier.fillMaxWidth().selectable(darstellung == k) {
-                                darstellung = k; ui.edit().putString("darstellung", k).apply()
-                            }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(darstellung == k, null); Text("  $t")
-                            }
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { darstellungOffen = false }) { Text("Fertig") } }
-            )
-        }
-        meldung?.let { m ->
-            AlertDialog(onDismissRequest = { meldung = null }, text = { Text(m) }, confirmButton = { TextButton(onClick = { meldung = null }) { Text("OK") } })
+            if (a.neuerOrt) TextEingabeDialog("Neuer Lagerort", "Name des Lagerorts (z. B. ELKO)", knopf = "Anlegen",
+                onFertig = { n ->
+                    if (store.ortAnlegen(n)) a.meldung("Lagerort ${n.trim()} angelegt") else meldung = "Lagerort „$n“ gibt es schon."
+                    a.neuerOrt = false
+                }, onAbbrechen = { a.neuerOrt = false })
+            a.loeschenGeraet?.let { g ->
+                BestaetigenDialog("Material löschen?", "„${g.titel}“ wird endgültig gelöscht.", "Löschen",
+                    { store.loeschen(g); a.loeschenGeraet = null }, { a.loeschenGeraet = null })
+            }
+            a.loeschenFeuer?.let { f ->
+                BestaetigenDialog("Feuerlöscher löschen?", "„${f.titel}“ wird endgültig gelöscht.", "Löschen",
+                    { store.feuerLoeschen(f); a.loeschenFeuer = null }, { a.loeschenFeuer = null })
+            }
+            a.loeschenFahrzeug?.let { v ->
+                BestaetigenDialog("Fahrzeug löschen?", "„${v.anzeigeName}“ mit allen Fristen wird gelöscht.", "Löschen",
+                    { store.fahrzeugLoeschen(v); a.loeschenFahrzeug = null; a.fahrzeugOffen = null }, { a.loeschenFahrzeug = null })
+            }
+            a.fotoGross?.let { FotoVollbild(it) { a.fotoGross = null } }
+            importPaket?.let { p ->
+                ImportDialog(p, ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }, onFertig = { ziel, info ->
+                    importPaket = null
+                    if (ziel != null) { ort = ziel; a.meldung(info) }
+                })
+            }
+            meldung?.let { m ->
+                AlertDialog(onDismissRequest = { meldung = null }, text = { Text(m) }, confirmButton = { TextButton(onClick = { meldung = null }) { Text("OK") } })
+            }
         }
     }
 }
 
+/** Schwebende Tab-Leiste wie im Prototyp */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MenuEintrag(text: String, icon: ImageVector, aktiv: Boolean = true, onClick: () -> Unit) {
-    DropdownMenuItem(text = { Text(text) }, leadingIcon = { Icon(icon, null) }, enabled = aktiv, onClick = onClick)
-}
-
-@Composable
-private fun LagerortChip(ort: String, d: Daten, modifier: Modifier, onWahl: (String) -> Unit, onNeu: () -> Unit, onLoeschen: () -> Unit) {
-    var offen by remember { mutableStateOf(false) }
-    Box(modifier) {
-        Row(
-            Modifier.clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(BorderStroke(1.dp, P.farben.rand), RoundedCornerShape(50))
-                .clickable { offen = true }
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Lagerort wählen: ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-            Text(ort, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 16.sp)
-            Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.primary)
-        }
-        DropdownMenu(offen, { offen = false }) {
-            d.lagerorte.forEach { o ->
-                val n = d.anzahlFaellig(o)
-                DropdownMenuItem(
-                    text = { Text(o, fontWeight = if (o == ort) FontWeight.Bold else FontWeight.Normal) },
-                    leadingIcon = { if (o == ort) Icon(Icons.Filled.Check, null) else Spacer(Modifier.size(24.dp)) },
-                    trailingIcon = { if (n > 0) Badge(containerColor = P.farben.ocker) { Text("$n") } },
-                    onClick = { onWahl(o); offen = false }
-                )
-            }
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text("Neuer Lagerort …") }, leadingIcon = { Icon(Icons.Filled.Add, null) }, onClick = { offen = false; onNeu() })
-            DropdownMenuItem(text = { Text("„$ort“ löschen", color = P.farben.ziegelrot) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = P.farben.ziegelrot) },
-                onClick = { offen = false; onLoeschen() })
-        }
-    }
-}
-
-@Composable
-private fun ReiterChip(text: String, icon: ImageVector, gewaehlt: Boolean, faellig: Int, onClick: () -> Unit) {
-    val form = RoundedCornerShape(50)
-    val farbe = MaterialTheme.colorScheme.primary
+private fun TabLeiste(tab: Int, ueberfaellig: Int, modifier: Modifier, onWahl: (Int) -> Unit) {
+    val eintraege = listOf(
+        Triple("Übersicht", Icons.Filled.CheckBox, 0), Triple("Bestand", Icons.Filled.Inventory2, 1),
+        Triple("Standorte", Icons.Filled.Place, 2), Triple("Einstellungen", Icons.Filled.Tune, 3)
+    )
     Row(
-        Modifier.clip(form)
-            .background(if (gewaehlt) farbe else MaterialTheme.colorScheme.surface)
-            .border(BorderStroke(1.dp, if (gewaehlt) farbe else P.farben.rand), form)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 12.dp).fillMaxWidth().height(66.dp)
+            .shadow(12.dp, RoundedCornerShape(33.dp))
+            .clip(RoundedCornerShape(33.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+            .border(1.dp, P.farben.rand, RoundedCornerShape(33.dp))
+            .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val vorne = if (gewaehlt) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-        Icon(icon, null, tint = vorne, modifier = Modifier.size(18.dp))
-        Text(" $text", color = vorne, fontWeight = if (gewaehlt) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (faellig > 0) {
-            Box(Modifier.padding(start = 6.dp).size(20.dp).clip(CircleShape).background(P.farben.ocker), contentAlignment = Alignment.Center) {
-                Text("$faellig", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        eintraege.forEach { (t, icon, i) ->
+            val an = tab == i
+            val farbe = if (an) P.farben.akzent else MaterialTheme.colorScheme.onSurfaceVariant
+            Column(
+                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp)).clickable { onWahl(i) },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+            ) {
+                BadgedBox(badge = { if (i == 0 && ueberfaellig > 0) Badge(containerColor = P.farben.ziegelrot) { Text("$ueberfaellig") } }) {
+                    Icon(icon, null, tint = farbe)
+                }
+                Text(t, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = farbe, maxLines = 1)
             }
         }
+    }
+}
+
+/** Tablet: Seitenleiste · Liste · Fahrzeug-Details */
+@Composable
+private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, onSeite: (String) -> Unit, einstellungen: @Composable () -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    val a = LokaleAktionen.current
+    val d = store.daten
+    val o = ort.ifEmpty { null }
+    val seiten = listOf(
+        Triple("uebersicht", "Übersicht", Icons.Filled.CheckBox), Triple("kalmat", "Kal-Mat", Icons.Filled.Speed),
+        Triple("fahrzeuge", "Fahrzeuge", Icons.Filled.LocalShipping), Triple("feuer", "Feuerlöscher", Icons.Filled.LocalFireDepartment),
+        Triple("standorte", "Standorte", Icons.Filled.Place), Triple("einstellungen", "Einstellungen", Icons.Filled.Tune)
+    )
+    fun badge(s: String) = when (s) {
+        "uebersicht" -> d.uebersicht(o).count { it.status == Status.UEBERFAELLIG }
+        "kalmat" -> d.geraete.count { (o == null || it.lagerort == o) && it.istFaellig }
+        "fahrzeuge" -> d.fahrzeuge.filter { o == null || it.lagerort == o }.sumOf { it.faelligAnzahl }
+        "feuer" -> d.feuerloescher.count { (o == null || it.lagerort == o) && it.istFaellig }
+        else -> 0
+    }
+    Row(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.width(270.dp).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, P.farben.rand, RoundedCornerShape(26.dp)).padding(horizontal = 14.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(P.farben.akzent), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Check, null, tint = P.farben.aufAkzent)
+                }
+                Text("  PrüfMal", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
+            Text("LAGERORT", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LagerChips(ort, d.lagerorte, onOrt)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                seiten.forEach { (k, t, icon) ->
+                    val an = k == seite
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+                            .background(if (an) P.farben.akzent else Color.Transparent).clickable { onSeite(k) }.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val f = if (an) P.farben.aufAkzent else MaterialTheme.colorScheme.onSurface
+                        Icon(icon, null, tint = f, modifier = Modifier.size(22.dp))
+                        Text("  $t", color = f, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        val n = badge(k)
+                        if (n > 0) Box(Modifier.clip(RoundedCornerShape(11.dp)).background(if (an) P.farben.aufAkzent else P.farben.ziegelrot).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                            Text("$n", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (an) P.farben.akzent else Color.White)
+                        }
+                    }
+                }
+            }
+        }
+        val offen = a.fahrzeugOffen
+        Box(if (offen != null) Modifier.width(440.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
+            when (seite) {
+                "kalmat" -> BestandSeite(ort, onOrt, Bereich.KALMAT)
+                "fahrzeuge" -> BestandSeite(ort, onOrt, Bereich.FAHRZEUGE)
+                "feuer" -> BestandSeite(ort, onOrt, Bereich.FEUER)
+                "standorte" -> StandorteAnsicht(ort, mitAuswahl = false, kopf = { GrosserTitel("Standorte") }) { fz -> a.fahrzeugOffen = fz.id }
+                "einstellungen" -> einstellungen()
+                else -> UebersichtSeite(ort, onOrt)
+            }
+        }
+        if (offen != null) {
+            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface)) {
+                FahrzeugSeite(offen) { a.fahrzeugOffen = null }
+            }
+        }
+    }
+}
+
+// MARK: Einstellungen
+
+@Composable
+private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: String, onDarstellung: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    val a = LokaleAktionen.current
+    val ui = remember { ctx.getSharedPreferences("ui", Context.MODE_PRIVATE) }
+    val d = store.daten
+    var syncOffen by remember { mutableStateOf(false) }
+    var backupOffen by remember { mutableStateOf(false) }
+    var kalenderOffen by remember { mutableStateOf(false) }
+    var fzExport by remember { mutableStateOf(false) }
+    var exportMenue by remember { mutableStateOf(false) }
+    var ortLoeschen by remember { mutableStateOf<String?>(null) }
+    var empfaenger by remember { mutableStateOf(ui.getString("zugfuehrerMail", "") ?: "") }
+    val ortName = ort.ifEmpty { "Alle Lagerorte" }
+    fun imOrt(o: String) = ort.isEmpty() || o == ort
+    fun teilen(t: ExportTabelle, pdf: Boolean) = thread {
+        try {
+            val f = if (pdf) Export.pdf(ctx, t) else Export.csv(ctx, t)
+            haupt.post { Export.teilen(ctx, f) }
+        } catch (e: Exception) { haupt.post { a.meldung("Export fehlgeschlagen") } }
+    }
+    val version = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (e: Exception) { "?" }
+
+    @Composable
+    fun Gruppe(titel: String, inhalt: @Composable ColumnScope.() -> Unit) {
+        GruppenTitel(titel)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface), content = inhalt)
+        Spacer(Modifier.height(10.dp))
+    }
+
+    @Composable
+    fun Zeile(titel: String, wert: String = "", rot: Boolean = false, trenner: Boolean = true, onClick: (() -> Unit)? = null) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(titel, fontSize = 16.sp, color = if (rot) P.farben.ziegelrot else MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                if (wert.isNotEmpty()) Text(wert, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (onClick != null) Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (trenner) HorizontalDivider(color = P.farben.rand, modifier = Modifier.padding(start = 14.dp))
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp)) {
+        GrosserTitel("Einstellungen")
+        Gruppe("Lagerorte") {
+            d.lagerorte.forEach { o ->
+                val n = d.anzahlFaellig(o)
+                Zeile(o, if (n > 0) "$n fällig" else "", onClick = { if (store.ortIstLeer(o)) ortLoeschen = o else a.meldung("„$o“ enthält noch Einträge") })
+            }
+            Zeile("Neuer Lagerort …", trenner = false) { a.neuerOrt = true }
+        }
+        Gruppe("Daten") {
+            Zeile("Abgleich-Ordner", if (Sync.aktiv(ctx)) Sync.ordnerName(ctx) ?: "gewählt" else "aus") { syncOffen = true }
+            Zeile("Backup", "") { backupOffen = true }
+            Zeile("Importieren", "CSV, Excel, PDF", onClick = onImport)
+            if (store.letzterImportAnzahl > 0) Zeile("Letzten Import rückgängig (${store.letzterImportAnzahl})", rot = true) {
+                store.importRueckgaengig(); a.meldung("Letzter Import wurde entfernt")
+            }
+            Box {
+                Zeile("Exportieren", "CSV, PDF") { exportMenue = true }
+                DropdownMenu(exportMenue, { exportMenue = false }) {
+                    @Composable
+                    fun P(t: String, f: () -> Unit) = DropdownMenuItem(text = { Text(t) }, onClick = { exportMenue = false; f() })
+                    P("Kal-Mat als PDF ($ortName)") { teilen(Export.kalmat(ortName, d.geraete.filter { imOrt(it.lagerort) }), true) }
+                    P("Kal-Mat als CSV") { teilen(Export.kalmat(ortName, d.geraete.filter { imOrt(it.lagerort) }), false) }
+                    P("Feuerlöscher als PDF") { teilen(Export.feuer(ortName, d.feuerloescher.filter { imOrt(it.lagerort) }), true) }
+                    P("Feuerlöscher als CSV") { teilen(Export.feuer(ortName, d.feuerloescher.filter { imOrt(it.lagerort) }), false) }
+                    P("Prüfplan als PDF") { teilen(Export.plan("$ortName - Prüfplan", d.termine(ort.ifEmpty { null })), true) }
+                    P("Standorte als PDF") { teilen(Export.standorte(ortName, d.fahrzeuge.filter { imOrt(it.lagerort) }), true) }
+                    P("Termine als .ics (Outlook)") {
+                        thread { val f = Export.ics(ctx, d.termine(null)); haupt.post { Export.teilen(ctx, f) } }
+                    }
+                }
+            }
+            Zeile("Fahrzeuge exportieren", trenner = false) { fzExport = true }
+        }
+        Gruppe("Erinnerungen") {
+            Zeile("Mitteilungen", if (Erinnerungen.darf(ctx)) "Vormonat + Fälligkeitsmonat, 9:00" else "aus – erlauben") {
+                val i = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                try { ctx.startActivity(i) } catch (_: Exception) {}
+            }
+            Zeile("Kalender", if (Kalender.aktiv(ctx)) "an" else "aus", trenner = false) { kalenderOffen = true }
+        }
+        Gruppe("Fristen") {
+            Zeile("F-Fristen", "F4 → F3, F2, F1")
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Text("Zugführer (E-Mail)", fontSize = 16.sp)
+                OutlinedTextField(empfaenger, { empfaenger = it; ui.edit().putString("zugfuehrerMail", it.trim()).apply() },
+                    placeholder = { Text("name@…, …") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email))
+            }
+        }
+        Gruppe("Darstellung") {
+            Row(Modifier.fillMaxWidth().padding(10.dp).clip(RoundedCornerShape(10.dp)).background(P.farben.fuellung).padding(2.dp)) {
+                listOf("system" to "System", "hell" to "Hell", "dunkel" to "Dunkel").forEach { (k, t) ->
+                    val an = k == darstellung
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (an) MaterialTheme.colorScheme.surface else Color.Transparent)
+                            .clickable { onDarstellung(k) }.heightIn(min = 36.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text(t, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+        }
+        Text("PrüfMal $version", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+
+    if (syncOffen) SyncDialog { syncOffen = false }
+    if (backupOffen) BackupDialog { backupOffen = false }
+    if (kalenderOffen) KalenderDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { kalenderOffen = false }
+    if (fzExport) FahrzeugExportDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { tab, pdf ->
+        fzExport = false
+        if (tab != null) teilen(tab, pdf)
+    }
+    ortLoeschen?.let { o ->
+        BestaetigenDialog("Lagerort löschen?", "„$o“ wird entfernt.", "Löschen", { store.ortLoeschen(o); ortLoeschen = null }, { ortLoeschen = null })
     }
 }
 

@@ -28,18 +28,24 @@ data class Palette(
     val grau: Color,
     val hintergrund: Color,
     val karte: Color,
-    val rand: Color
+    val rand: Color,
+    val gruen: Color,
+    val fuellung: Color,
+    val aufAkzent: Color
 )
 
+// Farben nach dem neuen Design (Prototyp „PrüfMal – neue Aufteilung“)
 private val Hell = Palette(
-    akzent = Color(0xFF45662E), ocker = Color(0xFF9A6A12), ziegelrot = Color(0xFFA33A28),
-    stahlblau = Color(0xFF3B5E7E), grau = Color(0xFF6E6B60),
-    hintergrund = Color(0xFFF0EDE0), karte = Color(0xFFFBF9F2), rand = Color(0x3345662E)
+    akzent = Color(0xFF4D6B2F), ocker = Color(0xFFB45309), ziegelrot = Color(0xFFC62828),
+    stahlblau = Color(0xFF3B5E7E), grau = Color(0xFF636366),
+    hintergrund = Color(0xFFF2F2F7), karte = Color(0xFFFFFFFF), rand = Color(0xFFE5E5EA),
+    gruen = Color(0xFF2E7D32), fuellung = Color(0xFFE6E6EB), aufAkzent = Color.White
 )
 private val Dunkel = Palette(
-    akzent = Color(0xFF94BA61), ocker = Color(0xFFD9A946), ziegelrot = Color(0xFFE07A62),
-    stahlblau = Color(0xFF85AACB), grau = Color(0xFFA19E92),
-    hintergrund = Color(0xFF181914), karte = Color(0xFF24261E), rand = Color(0x4494BA61)
+    akzent = Color(0xFFA9C77F), ocker = Color(0xFFFFA94D), ziegelrot = Color(0xFFFF7A7A),
+    stahlblau = Color(0xFF85AACB), grau = Color(0xFFA1A1A6),
+    hintergrund = Color(0xFF000000), karte = Color(0xFF1C1C1E), rand = Color(0xFF38383A),
+    gruen = Color(0xFF7BD88F), fuellung = Color(0xFF2C2C2E), aufAkzent = Color(0xFF14200A)
 )
 
 val LokalePalette = staticCompositionLocalOf { Hell }
@@ -58,15 +64,17 @@ fun PruefMalTheme(darstellung: String, inhalt: @Composable () -> Unit) {
     }
     val p = if (dunkel) Dunkel else Hell
     val schema = if (dunkel) darkColorScheme(
-        primary = p.akzent, onPrimary = Color(0xFF14200A), secondary = p.ocker, tertiary = p.stahlblau,
-        error = p.ziegelrot, background = p.hintergrund, surface = p.karte, surfaceVariant = Color(0xFF2E3027),
-        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFF2E3027), surfaceContainerHighest = Color(0xFF373A2F),
-        primaryContainer = Color(0xFF34481F), onPrimaryContainer = Color(0xFFD7E8BE)
+        primary = p.akzent, onPrimary = p.aufAkzent, secondary = p.ocker, tertiary = p.stahlblau,
+        error = p.ziegelrot, background = p.hintergrund, surface = p.karte, surfaceVariant = p.fuellung,
+        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFF2C2C2E), surfaceContainerHighest = Color(0xFF3A3A3C),
+        primaryContainer = Color(0xFF34481F), onPrimaryContainer = Color(0xFFD7E8BE),
+        onSurface = Color(0xFFF2F2F7), onBackground = Color(0xFFF2F2F7), onSurfaceVariant = p.grau
     ) else lightColorScheme(
-        primary = p.akzent, onPrimary = Color.White, secondary = p.ocker, tertiary = p.stahlblau,
-        error = p.ziegelrot, background = p.hintergrund, surface = p.karte, surfaceVariant = Color(0xFFE6E2D2),
-        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFFF4F1E6), surfaceContainerHighest = Color(0xFFEAE6D8),
-        primaryContainer = Color(0xFFD9E6C6), onPrimaryContainer = Color(0xFF1E3010)
+        primary = p.akzent, onPrimary = p.aufAkzent, secondary = p.ocker, tertiary = p.stahlblau,
+        error = p.ziegelrot, background = p.hintergrund, surface = p.karte, surfaceVariant = p.fuellung,
+        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFFF2F2F7), surfaceContainerHighest = Color(0xFFE6E6EB),
+        primaryContainer = Color(0xFFD9E6C6), onPrimaryContainer = Color(0xFF1E3010),
+        onSurface = Color(0xFF1C1C1E), onBackground = Color(0xFF1C1C1E), onSurfaceVariant = p.grau
     )
     androidx.compose.runtime.CompositionLocalProvider(LokalePalette provides p) {
         MaterialTheme(colorScheme = schema, content = inhalt)
@@ -77,7 +85,7 @@ fun PruefMalTheme(darstellung: String, inhalt: @Composable () -> Unit) {
 fun statusFarbe(s: Status): Color = when (s) {
     Status.UEBERFAELLIG -> P.farben.ziegelrot
     Status.FAELLIG -> P.farben.ocker
-    Status.OK -> P.farben.akzent
+    Status.OK -> P.farben.gruen
     Status.ABGEGEBEN -> P.farben.stahlblau
     Status.KEIN_DATUM -> P.farben.grau
 }
@@ -85,7 +93,7 @@ fun statusFarbe(s: Status): Color = when (s) {
 fun statusText(s: Status): String = when (s) {
     Status.UEBERFAELLIG -> "Überfällig"
     Status.FAELLIG -> "Fällig"
-    Status.OK -> "OK"
+    Status.OK -> "In Ordnung"
     Status.ABGEGEBEN -> "Abgegeben"
     Status.KEIN_DATUM -> "Kein Datum"
 }

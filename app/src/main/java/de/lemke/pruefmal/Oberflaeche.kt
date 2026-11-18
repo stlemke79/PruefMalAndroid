@@ -1,0 +1,708 @@
+package de.lemke.pruefmal
+
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+// ---------------------------------------------------------------------------------------------
+// Einheitliche Einträge
+// ---------------------------------------------------------------------------------------------
+
+enum class EintragArt { KALMAT, FEUER, FRIST, FAHRZEUG }
+
+data class Marke(val abgegeben: Boolean, val datum: Long)
+
+data class Eintrag(
+    val id: String,
+    val art: EintragArt,
+    val titel: String,
+    val unter: String,
+    val monat: YM?,
+    val status: Status,
+    val marke: Marke?,
+    val geraet: Geraet? = null,
+    val feuer: Feuerloescher? = null,
+    val fahrzeug: Fahrzeug? = null,
+    val frist: Frist? = null
+)
+
+fun fristName(id: String) = if (id == "CO") "CO-Prüfung" else id
+
+private fun marke(ab: Long?, ein: Long?): Marke? = ab?.let { Marke(true, it) } ?: ein?.let { Marke(false, it) }
+
+fun eintragVon(g: Geraet, mitOrt: Boolean = true): Eintrag {
+    val nr = listOf(g.versorgNr, if (g.serialNr.isEmpty()) "" else "SN ${g.serialNr}").filter { it.isNotEmpty() }.joinToString(" · ")
+    return Eintrag("g-${g.id}", EintragArt.KALMAT, g.titel,
+        listOf(nr, if (mitOrt) g.lagerort else "").filter { it.isNotEmpty() }.joinToString(" · "),
+        g.naechstePruefung, g.status, marke(g.abgegebenAm, null), geraet = g)
+}
+
+fun eintragVon(f: Feuerloescher, mitOrt: Boolean = true): Eintrag =
+    Eintrag("f-${f.id}", EintragArt.FEUER, f.titel,
+        listOf(f.standort, if (f.nummer.isEmpty()) "" else "Nr ${f.nummer}", if (mitOrt) f.lagerort else "").filter { it.isNotEmpty() }.joinToString(" · "),
+        f.naechstePruefung, f.status, marke(f.abgegebenAm, f.eingesteuertAm), feuer = f)
+
+fun eintragVon(v: Fahrzeug, fr: Frist, imFahrzeug: Boolean): Eintrag =
+    Eintrag("v-${v.id}-${fr.id}", EintragArt.FRIST,
+        if (imFahrzeug) fristName(fr.id) else "${fristName(fr.id)} · ${v.name}",
+        if (imFahrzeug) Frist.intervallText(fr.intervall) else listOf(v.kennzeichen, v.lagerort).filter { it.isNotEmpty() }.joinToString(" · "),
+        fr.naechste, fr.status, marke(fr.abgegebenAm, fr.eingesteuertAm), fahrzeug = v, frist = fr)
+
+fun dringendste(v: Fahrzeug): Frist? = v.fristen.filter { it.aktiv && it.naechste != null }.minByOrNull { it.naechste!!.index }
+
+fun eintragVon(v: Fahrzeug, mitOrt: Boolean = true): Eintrag {
+    val w = dringendste(v)
+    val aktive = v.fristen.filter { it.aktiv }
+    val unter = listOf(if (mitOrt) v.lagerort else "", w?.let { "nächste: ${fristName(it.id)}" } ?: "keine Frist").filter { it.isNotEmpty() }.joinToString(" · ")
+    return Eintrag("fz-${v.id}", EintragArt.FAHRZEUG, v.anzeigeName, unter, w?.naechste,
+        w?.let { fristStatus(it.naechste, it.vorlauf) } ?: Status.KEIN_DATUM,
+        marke(aktive.mapNotNull { it.abgegebenAm }.maxOrNull(), aktive.mapNotNull { it.eingesteuertAm }.maxOrNull()), fahrzeug = v)
+}
+
+/** Offene Termine (ohne Abgegebene), dringendste zuerst */
+fun Daten.uebersicht(ort: String?): List<Eintrag> {
+    val l = mutableListOf<Eintrag>()
+    val mitOrt = ort == null
+    geraete.filter { (ort == null || it.lagerort == ort) && it.abgegebenAm == null && it.naechstePruefung != null }.forEach { l += eintragVon(it, mitOrt) }
+    feuerloescher.filter { (ort == null || it.lagerort == ort) && it.abgegebenAm == null && it.naechstePruefung != null }.forEach { l += eintragVon(it, mitOrt) }
+    fahrzeuge.filter { ort == null || it.lagerort == ort }.forEach { v ->
+        v.fristen.filter { it.aktiv && it.abgegebenAm == null && it.naechste != null }.forEach { l += eintragVon(v, it, false) }
+    }
+    return l.sortedWith(compareBy({ it.monat?.index ?: Int.MAX_VALUE }, { it.titel }))
+}
+
+enum class Bereich(val titel: String) { KALMAT("Kal-Mat"), FAHRZEUGE("Fahrzeuge"), FEUER("Feuerlöscher") }
+
+enum class KalSortierung(val titel: String) { FAELLIGKEIT("Nach Fälligkeit"), MATNR("Nach MatNr"), SERIAL("Nach SerialNr."), EQUIP("Nach Equipment-Nr") }
+
+fun Daten.bestand(b: Bereich, ort: String, suche: String, sort: KalSortierung = KalSortierung.FAELLIGKEIT): List<Eintrag> {
+    val mitOrt = ort.isEmpty()
+    val q = suche.trim().lowercase()
+    fun passt(t: List<String>) = q.isEmpty() || t.joinToString(" ").lowercase().contains(q)
+    val nachMonat = compareBy<Eintrag>({ it.monat?.index ?: Int.MAX_VALUE }, { it.titel })
+    return when (b) {
+        Bereich.KALMAT -> {
+            val l = geraete.filter { (ort.isEmpty() || it.lagerort == ort) && passt(listOf(it.materialtext, it.versorgNr, it.serialNr, it.equipmentNr, it.bemerkung)) }
+            val s = when (sort) {
+                KalSortierung.FAELLIGKEIT -> l.sortedBy { it.naechstePruefung?.index ?: Int.MAX_VALUE }
+                KalSortierung.MATNR -> l.sortedBy { it.versorgNr.lowercase() }
+                KalSortierung.SERIAL -> l.sortedBy { it.serialNr.lowercase() }
+                KalSortierung.EQUIP -> l.sortedBy { it.equipmentNr.lowercase() }
+            }
+            s.map { eintragVon(it, mitOrt) }
+        }
+        Bereich.FEUER -> feuerloescher.filter { (ort.isEmpty() || it.lagerort == ort) && passt(listOf(it.bezeichnung, it.standort, it.nummer, it.bemerkung)) }
+            .map { eintragVon(it, mitOrt) }.sortedWith(nachMonat)
+        Bereich.FAHRZEUGE -> fahrzeuge.filter { (ort.isEmpty() || it.lagerort == ort) && passt(listOf(it.name, it.kennzeichen, it.bemerkung)) }
+            .map { eintragVon(it, mitOrt) }.sortedWith(nachMonat)
+    }
+}
+
+fun monatText(m: YM?): String = m?.let { "%02d/%04d".format(it.month, it.year) } ?: "–"
+
+fun relativText(m: YM?): String {
+    if (m == null) return "kein Datum"
+    val d = m.index - YM.now().index
+    return when {
+        d < -1 -> "seit ${-d} Mon."
+        d == -1 -> "seit 1 Mon."
+        d == 0 -> "diesen Monat"
+        d == 1 -> "nächsten Monat"
+        else -> "in $d Mon."
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Aktionen (Wischen, Lang-Drücken, Knöpfe) – Dialoge hängen einmal an der Wurzel
+// ---------------------------------------------------------------------------------------------
+
+class Aktionen(private val store: Store) {
+    var geraetEdit by mutableStateOf<Pair<Geraet, Boolean>?>(null)
+    var feuerEdit by mutableStateOf<Pair<Feuerloescher, Boolean>?>(null)
+    var fahrzeugEdit by mutableStateOf<Fahrzeug?>(null)
+    var fristEdit by mutableStateOf<Pair<Fahrzeug, Frist>?>(null)
+    var fristAbgabe by mutableStateOf<Pair<Fahrzeug, Frist>?>(null)
+    var kalAbgabe by mutableStateOf<Geraet?>(null)
+    var feuerAbgabe by mutableStateOf<Feuerloescher?>(null)
+    var neuesFahrzeugOrt by mutableStateOf<String?>(null)
+    var neuerOrt by mutableStateOf(false)
+    var loeschenGeraet by mutableStateOf<Geraet?>(null)
+    var loeschenFeuer by mutableStateOf<Feuerloescher?>(null)
+    var loeschenFahrzeug by mutableStateOf<Fahrzeug?>(null)
+    var fotoGross by mutableStateOf<Bitmap?>(null)
+    var toast by mutableStateOf<String?>(null)
+    /** geöffnetes Fahrzeug (Detailseite) */
+    var fahrzeugOffen by mutableStateOf<String?>(null)
+
+    private val haupt = Handler(Looper.getMainLooper())
+    private var toastNr = 0
+
+    fun meldung(text: String) {
+        val nr = ++toastNr
+        toast = text
+        haupt.postDelayed({ if (nr == toastNr) toast = null }, 1800)
+    }
+
+    private fun spaeter(f: () -> Unit) { haupt.postDelayed(f, 350) }
+
+    private fun ortOder(ort: String) = ort.ifEmpty { store.daten.lagerorte.firstOrNull() ?: "" }
+
+    fun neuesGeraet(ort: String) { geraetEdit = Geraet(lagerort = ortOder(ort)) to true }
+    fun neuerFeuerloescher(ort: String) { feuerEdit = Feuerloescher(lagerort = ortOder(ort)) to true }
+    fun fahrzeugAnlegen(ort: String) { neuesFahrzeugOrt = ortOder(ort) }
+
+    fun label1(e: Eintrag) = when (e.art) {
+        EintragArt.KALMAT -> if (e.geraet?.abgegebenAm != null) "Zurück" else "Abgegeben"
+        EintragArt.FEUER -> "Geprüft"
+        else -> "Eingesteuert"
+    }
+
+    fun label2(e: Eintrag) = when (e.art) {
+        EintragArt.KALMAT, EintragArt.FEUER -> "Prüfdatum"
+        else -> "Abgegeben"
+    }
+
+    /** Antippen: Kal-Mat/Feuerlöscher → Editor, Frist/Fahrzeug → Fahrzeugseite */
+    fun oeffnen(e: Eintrag) {
+        when (e.art) {
+            EintragArt.KALMAT -> e.geraet?.let { geraetEdit = it to false }
+            EintragArt.FEUER -> e.feuer?.let { feuerEdit = it to false }
+            else -> e.fahrzeug?.let { fahrzeugOffen = it.id }
+        }
+    }
+
+    fun aktion1(e: Eintrag) {
+        when (e.art) {
+            EintragArt.KALMAT -> e.geraet?.let { g -> if (g.abgegebenAm != null) zurueck(g) else kalAbgabe = g }
+            EintragArt.FEUER -> e.feuer?.let { geprueft(it) }
+            EintragArt.FRIST -> { val v = e.fahrzeug; val fr = e.frist; if (v != null && fr != null) einsteuern(v, fr) }
+            EintragArt.FAHRZEUG -> e.fahrzeug?.let { v -> dringendste(v)?.let { einsteuern(v, it) } }
+        }
+    }
+
+    fun aktion2(e: Eintrag) {
+        when (e.art) {
+            EintragArt.KALMAT -> e.geraet?.let { geraetEdit = it to false }
+            EintragArt.FEUER -> e.feuer?.let { feuerEdit = it to false }
+            EintragArt.FRIST -> { val v = e.fahrzeug; val fr = e.frist; if (v != null && fr != null) abgeben(v, fr) }
+            EintragArt.FAHRZEUG -> e.fahrzeug?.let { v ->
+                val fr = v.fristen.filter { it.aktiv && it.abgegebenAm == null && it.naechste != null }.minByOrNull { it.naechste!!.index } ?: dringendste(v)
+                if (fr != null) abgeben(v, fr)
+            }
+        }
+    }
+
+    fun zurueck(g: Geraet) {
+        val n = g.copy(abgegebenAm = null, abgabeOrt = "")
+        store.speichern(n)
+        meldung("Zurück: ${g.titel} – Prüfdatum eintragen")
+        spaeter { geraetEdit = n to false }
+    }
+
+    fun kalAbgeben(g: Geraet, ort: String) {
+        store.speichern(g.copy(abgegebenAm = System.currentTimeMillis(), abgabeOrt = ort))
+        meldung("Abgegeben: ${g.titel}")
+    }
+
+    private fun feuerAendern(alt: Feuerloescher, neu: Feuerloescher) {
+        store.feuerSpeichern(neu)
+        if ((alt.eingesteuertAm != null || alt.abgegebenAm != null) && neu.eingesteuertAm == null && neu.abgegebenAm == null) {
+            spaeter { feuerEdit = neu to false }
+        }
+    }
+
+    fun geprueft(f: Feuerloescher) {
+        val n = f.copy(letztePruefung = YM.now(), eingesteuertAm = null, abgegebenAm = null, abgabeOrt = "")
+        store.feuerSpeichern(n)
+        meldung("Geprüft: ${f.titel} – nächste ${n.naechstePruefung?.short ?: "–"}")
+    }
+
+    fun feuerEinsteuern(f: Feuerloescher) {
+        val an = f.eingesteuertAm == null
+        feuerAendern(f, f.copy(eingesteuertAm = if (an) System.currentTimeMillis() else null))
+        meldung((if (an) "Eingesteuert: " else "Einsteuerung aufgehoben: ") + f.titel)
+    }
+
+    fun feuerAbgeben(f: Feuerloescher) {
+        if (f.abgegebenAm != null) {
+            feuerAendern(f, f.copy(abgegebenAm = null, abgabeOrt = ""))
+            meldung("Abgabe aufgehoben: ${f.titel}")
+        } else feuerAbgabe = f
+    }
+
+    fun feuerAbgabeSichern(f: Feuerloescher, ort: String) {
+        feuerAendern(f, f.copy(abgegebenAm = System.currentTimeMillis(), abgabeOrt = ort))
+        meldung("Abgegeben: ${f.titel}")
+    }
+
+    private fun fristAendern(v: Fahrzeug, alt: Frist, neu: Frist) {
+        store.fristSpeichern(v.id, neu)
+        if ((alt.eingesteuertAm != null || alt.abgegebenAm != null) && neu.eingesteuertAm == null && neu.abgegebenAm == null) {
+            spaeter { fristEdit = v to neu }
+        }
+    }
+
+    fun einsteuern(v: Fahrzeug, fr: Frist) {
+        val an = fr.eingesteuertAm == null
+        fristAendern(v, fr, fr.copy(eingesteuertAm = if (an) System.currentTimeMillis() else null))
+        meldung((if (an) "Eingesteuert: " else "Einsteuerung aufgehoben: ") + "${fristName(fr.id)} · ${v.name}")
+    }
+
+    fun abgeben(v: Fahrzeug, fr: Frist) {
+        if (fr.abgegebenAm != null) {
+            fristAendern(v, fr, fr.copy(abgegebenAm = null, abgabeOrt = ""))
+            meldung("Abgabe aufgehoben: ${fristName(fr.id)} · ${v.name}")
+        } else fristAbgabe = v to fr
+    }
+}
+
+val LokaleAktionen = staticCompositionLocalOf<Aktionen> { error("Aktionen fehlen") }
+
+// ---------------------------------------------------------------------------------------------
+// Bausteine
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+fun punktFarbe(s: Status): Color = statusFarbe(s)
+
+@Composable
+fun MarkenChip(m: Marke) {
+    val f = if (m.abgegeben) P.farben.stahlblau else P.farben.akzent
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(16.dp).clip(CircleShape).background(f), contentAlignment = Alignment.Center) {
+            Icon(if (m.abgegeben) Icons.Filled.Inventory2 else Icons.Filled.CalendarMonth, null,
+                tint = P.farben.aufAkzent.takeIf { !m.abgegeben } ?: Color.White, modifier = Modifier.size(10.dp))
+        }
+        Text(" " + SimpleDateFormat("dd.MM.", Locale.GERMANY).format(Date(m.datum)),
+            fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+    }
+}
+
+@Composable
+fun EintragInhalt(e: Eintrag, pfeil: Boolean = false) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(punktFarbe(e.status)))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(e.titel, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                e.marke?.let { MarkenChip(it); Text("  ·  ", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Text(e.unter, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(monatText(e.monat), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (e.status == Status.ABGEGEBEN) "abgegeben" else relativText(e.monat), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                color = if (e.status == Status.OK || e.status == Status.KEIN_DATUM) MaterialTheme.colorScheme.onSurfaceVariant else punktFarbe(e.status))
+        }
+        if (pfeil) Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
+    }
+}
+
+/** Zeile mit Wischen (rechts = Aktion 1, links = Aktion 2), Antippen und Lang-Drücken-Menü */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun EintragZeile(e: Eintrag, pfeil: Boolean = false, onTap: (() -> Unit)? = null) {
+    val a = LokaleAktionen.current
+    var menue by remember { mutableStateOf(false) }
+    val zustand = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+        when (v) {
+            SwipeToDismissBoxValue.StartToEnd -> a.aktion1(e)
+            SwipeToDismissBoxValue.EndToStart -> a.aktion2(e)
+            else -> {}
+        }
+        false
+    })
+    Box {
+        SwipeToDismissBox(
+            zustand,
+            backgroundContent = {
+                val rechts = zustand.dismissDirection == SwipeToDismissBoxValue.EndToStart
+                Box(
+                    Modifier.fillMaxSize().background(if (rechts) P.farben.stahlblau else P.farben.akzent).padding(horizontal = 20.dp),
+                    contentAlignment = if (rechts) Alignment.CenterEnd else Alignment.CenterStart
+                ) {
+                    Text(if (rechts) a.label2(e) else a.label1(e), color = if (rechts) Color.White else P.farben.aufAkzent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        ) {
+            Box(Modifier.background(MaterialTheme.colorScheme.surface).combinedClickable(
+                onClick = { onTap?.invoke() ?: a.oeffnen(e) },
+                onLongClick = { menue = true }
+            )) { EintragInhalt(e, pfeil) }
+        }
+        DropdownMenu(menue, { menue = false }) {
+            EintragMenue(e) { menue = false }
+        }
+    }
+}
+
+@Composable
+private fun EintragMenue(e: Eintrag, zu: () -> Unit) {
+    val a = LokaleAktionen.current
+    @Composable fun punkt(t: String, rot: Boolean = false, f: () -> Unit) =
+        DropdownMenuItem(text = { Text(t, color = if (rot) P.farben.ziegelrot else Color.Unspecified) }, onClick = { zu(); f() })
+    when (e.art) {
+        EintragArt.KALMAT -> e.geraet?.let { g ->
+            punkt(if (g.abgegebenAm != null) "Zurück erhalten" else "Abgegeben …") { a.aktion1(e) }
+            punkt("Prüfdatum ändern") { a.geraetEdit = g to false }
+            punkt("Foto hinzufügen") { a.geraetEdit = g to false }
+            punkt("Löschen", true) { a.loeschenGeraet = g }
+        }
+        EintragArt.FEUER -> e.feuer?.let { f ->
+            punkt("Als geprüft markieren") { a.geprueft(f) }
+            punkt(if (f.eingesteuertAm != null) "Einsteuerung aufheben" else "Eingesteuert") { a.feuerEinsteuern(f) }
+            punkt(if (f.abgegebenAm != null) "Abgabe aufheben" else "Abgegeben …") { a.feuerAbgeben(f) }
+            punkt("Prüfdatum ändern") { a.feuerEdit = f to false }
+            punkt("Löschen", true) { a.loeschenFeuer = f }
+        }
+        EintragArt.FRIST -> {
+            val v = e.fahrzeug; val fr = e.frist
+            if (v != null && fr != null) {
+                punkt(if (fr.eingesteuertAm != null) "Einsteuerung aufheben" else "Eingesteuert") { a.einsteuern(v, fr) }
+                punkt(if (fr.abgegebenAm != null) "Abgabe aufheben" else "Abgegeben …") { a.abgeben(v, fr) }
+                punkt("Prüfdatum ändern") { a.fristEdit = v to fr }
+                punkt("Fahrzeug öffnen") { a.fahrzeugOffen = v.id }
+            }
+        }
+        EintragArt.FAHRZEUG -> e.fahrzeug?.let { v ->
+            punkt("Eingesteuert …") { a.aktion1(e) }
+            punkt("Abgegeben …") { a.aktion2(e) }
+            punkt("Fristen öffnen") { a.fahrzeugOffen = v.id }
+            punkt("Fahrzeug bearbeiten") { a.fahrzeugEdit = v }
+            punkt("Löschen", true) { a.loeschenFahrzeug = v }
+        }
+    }
+}
+
+/** Weiße Karte mit Trennlinien für eine Gruppe von Zeilen */
+fun LazyListScope.kartenGruppe(liste: List<Eintrag>, pfeil: (Eintrag) -> Boolean = { false }, onTap: ((Eintrag) -> Unit)? = null) {
+    items(liste.size, key = { liste[it].id }) { i ->
+        val e = liste[i]
+        val form = when {
+            liste.size == 1 -> RoundedCornerShape(14.dp)
+            i == 0 -> RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)
+            i == liste.size - 1 -> RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
+            else -> RoundedCornerShape(0.dp)
+        }
+        Column(Modifier.clip(form).background(MaterialTheme.colorScheme.surface)) {
+            if (i > 0) HorizontalDivider(color = P.farben.rand, modifier = Modifier.padding(start = 36.dp))
+            EintragZeile(e, pfeil(e), onTap?.let { f -> { f(e) } })
+        }
+    }
+}
+
+@Composable
+fun LagerChips(gewaehlt: String, orte: List<String>, onWahl: (String) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        (listOf("" to "Alle") + orte.map { it to it }).forEach { (wert, text) ->
+            val an = wert == gewaehlt
+            Box(
+                Modifier.clip(RoundedCornerShape(50)).background(if (an) P.farben.akzent else P.farben.fuellung)
+                    .clickable { onWahl(wert) }.heightIn(min = 36.dp).padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (an) P.farben.aufAkzent else MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
+
+@Composable
+fun Zaehler(ueber: Int, bald: Int, ok: Int, filter: Status?, onFilter: (Status?) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        listOf(Triple(ueber, "Überfällig", Status.UEBERFAELLIG), Triple(bald, "Fällig", Status.FAELLIG), Triple(ok, "In Ordnung", Status.OK))
+            .forEach { (n, t, s) ->
+                val an = filter == s
+                val f = punktFarbe(s)
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface)
+                        .border(2.dp, if (an) f else Color.Transparent, RoundedCornerShape(16.dp))
+                        .clickable { onFilter(if (an) null else s) }.padding(12.dp)
+                ) {
+                    Text("$n", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = f)
+                    Text(t, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+    }
+}
+
+@Composable
+fun GruppenTitel(links: String, rechts: String = "") {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 6.dp)) {
+        Text(links.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        if (rechts.isNotEmpty()) Text(rechts, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun Hinweis(text: String) {
+    Text(text, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+}
+
+@Composable
+fun GrosserTitel(text: String, unter: String = "", aktion: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
+        Column(Modifier.weight(1f)) {
+            Text(text, fontSize = 32.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (unter.isNotEmpty()) Text(unter, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        aktion?.invoke()
+    }
+}
+
+@Composable
+fun RundKnopf(icon: androidx.compose.ui.graphics.vector.ImageVector, beschreibung: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).background(P.farben.fuellung).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, beschreibung, tint = P.farben.akzent) }
+}
+
+@Composable
+fun PlusMenue(ort: String) {
+    val a = LokaleAktionen.current
+    var offen by remember { mutableStateOf(false) }
+    Box {
+        RundKnopf(Icons.Filled.Add, "Eintrag hinzufügen") { offen = true }
+        DropdownMenu(offen, { offen = false }) {
+            DropdownMenuItem(text = { Text("Kal-Mat") }, onClick = { offen = false; a.neuesGeraet(ort) })
+            DropdownMenuItem(text = { Text("Fahrzeug") }, onClick = { offen = false; a.fahrzeugAnlegen(ort) })
+            DropdownMenuItem(text = { Text("Feuerlöscher") }, onClick = { offen = false; a.neuerFeuerloescher(ort) })
+        }
+    }
+}
+
+@Composable
+fun ToastAnzeige(text: String?, modifier: Modifier = Modifier) {
+    AnimatedVisibility(text != null, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
+        Text(text ?: "", color = MaterialTheme.colorScheme.background, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.onSurface).padding(horizontal = 16.dp, vertical = 10.dp))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Übersicht
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+fun UebersichtSeite(ort: String, onOrt: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    var filter by remember { mutableStateOf<Status?>(null) }
+    val alle = store.daten.uebersicht(ort.ifEmpty { null })
+    val liste = filter?.let { f -> alle.filter { it.status == f } } ?: alle.filter { it.status == Status.UEBERFAELLIG || it.status == Status.FAELLIG }
+    val titel = when (filter) {
+        Status.UEBERFAELLIG -> "Überfällig"
+        Status.FAELLIG -> "Fällig"
+        Status.OK -> "In Ordnung"
+        else -> "Überfällig und bald fällig"
+    }
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp)) {
+        item { GrosserTitel("Übersicht") { PlusMenue(ort) } }
+        item { Box(Modifier.padding(vertical = 8.dp)) { LagerChips(ort, store.daten.lagerorte, onOrt) } }
+        item {
+            Box(Modifier.padding(vertical = 8.dp)) {
+                Zaehler(alle.count { it.status == Status.UEBERFAELLIG }, alle.count { it.status == Status.FAELLIG }, alle.count { it.status == Status.OK }, filter) { filter = it }
+            }
+        }
+        item { GruppenTitel(titel, "${liste.size} Einträge") }
+        if (liste.isEmpty()) item {
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface).padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(if (filter == null) "Nichts überfällig oder fällig" else "Keine Einträge", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        kartenGruppe(liste)
+        item { Hinweis("Nach rechts wischen: ${"Abgegeben / Geprüft / Eingesteuert"} · nach links: Prüfdatum / Abgegeben · lange drücken für mehr") }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bestand
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+fun BestandSeite(ort: String, onOrt: (String) -> Unit, festerBereich: Bereich? = null) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    val a = LokaleAktionen.current
+    val ui = remember { ctx.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
+    var bereichWahl by remember { mutableStateOf(Bereich.entries.getOrElse(ui.getInt("bestandBereich", 0)) { Bereich.KALMAT }) }
+    val bereich = festerBereich ?: bereichWahl
+    var sort by remember { mutableStateOf(KalSortierung.entries.getOrElse(ui.getInt("kalSortierung", 0)) { KalSortierung.FAELLIGKEIT }) }
+    var suche by remember { mutableStateOf("") }
+    var sortMenue by remember { mutableStateOf(false) }
+    val liste = store.daten.bestand(bereich, ort, suche, sort)
+
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp)) {
+        item {
+            GrosserTitel(festerBereich?.titel ?: "Bestand") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (bereich == Bereich.KALMAT) Box {
+                        RundKnopf(Icons.Filled.SwapVert, "Sortieren") { sortMenue = true }
+                        DropdownMenu(sortMenue, { sortMenue = false }) {
+                            KalSortierung.entries.forEach { s ->
+                                DropdownMenuItem(text = { Text(s.titel) }, leadingIcon = { if (s == sort) Icon(Icons.Filled.Check, null) },
+                                    onClick = { sort = s; ui.edit().putInt("kalSortierung", s.ordinal).apply(); sortMenue = false })
+                            }
+                        }
+                    }
+                    RundKnopf(Icons.Filled.Add, "${bereich.titel} hinzufügen") {
+                        when (bereich) {
+                            Bereich.KALMAT -> a.neuesGeraet(ort)
+                            Bereich.FEUER -> a.neuerFeuerloescher(ort)
+                            Bereich.FAHRZEUGE -> a.fahrzeugAnlegen(ort)
+                        }
+                    }
+                }
+            }
+        }
+        item { Box(Modifier.padding(vertical = 8.dp)) { LagerChips(ort, store.daten.lagerorte, onOrt) } }
+        if (festerBereich == null) item {
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(10.dp)).background(P.farben.fuellung).padding(2.dp)) {
+                Bereich.entries.forEach { b ->
+                    val an = b == bereichWahl
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (an) MaterialTheme.colorScheme.surface else Color.Transparent)
+                            .clickable { bereichWahl = b; suche = ""; ui.edit().putInt("bestandBereich", b.ordinal).apply() }.heightIn(min = 36.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text(b.titel, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+        }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(10.dp)).background(P.farben.fuellung).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                androidx.compose.foundation.text.BasicTextField(
+                    suche, { suche = it }, singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(P.farben.akzent),
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 11.dp),
+                    decorationBox = { inner ->
+                        if (suche.isEmpty()) Text(if (bereich == Bereich.FAHRZEUGE) "Kennzeichen oder Name" else "Name oder Nummer",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
+                        inner()
+                    }
+                )
+                if (suche.isNotEmpty()) Icon(Icons.Filled.Close, "Leeren", modifier = Modifier.clickable { suche = "" })
+            }
+        }
+        item { Spacer(Modifier.height(8.dp)) }
+        if (liste.isEmpty()) item {
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface).padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(if (suche.isEmpty()) "Noch nichts angelegt – mit + hinzufügen." else "Nichts gefunden", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        kartenGruppe(liste, pfeil = { it.art == EintragArt.FAHRZEUG })
+        item { Hinweis(if (bereich == Bereich.FEUER) "Prüfung alle 2 Jahre · lange drücken: Eingesteuert / Abgegeben" else "Zeile wischen oder lange drücken für mehr Aktionen") }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fahrzeug mit Fristen
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    val a = LokaleAktionen.current
+    val v = store.daten.fahrzeuge.firstOrNull { it.id == id }
+    if (v == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Fahrzeug nicht gefunden", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        return
+    }
+    val aktive = v.fristen.filter { it.aktiv }
+    val st = v.standort
+    var menue by remember { mutableStateOf(false) }
+    var einMenue by remember { mutableStateOf(false) }
+
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp)) {
+        if (onZurueck != null) item {
+            Row(Modifier.clickable(onClick = onZurueck).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.ChevronLeft, null, tint = P.farben.akzent)
+                Text("Zurück", color = P.farben.akzent, fontSize = 17.sp)
+            }
+        }
+        item {
+            GrosserTitel(v.name, listOf(v.kennzeichen, v.lagerort, if (st.amLagerort) "am Lagerort" else st.ort).filter { it.isNotEmpty() }.joinToString(" · ")) {
+                Box {
+                    RundKnopf(Icons.Filled.MoreHoriz, "Mehr") { menue = true }
+                    DropdownMenu(menue, { menue = false }) {
+                        DropdownMenuItem(text = { Text("Bearbeiten") }, onClick = { menue = false; a.fahrzeugEdit = v })
+                        DropdownMenuItem(text = { Text("Als PDF teilen") }, onClick = {
+                            menue = false
+                            kotlin.concurrent.thread { val f = Export.pdf(ctx, Export.fahrzeug(v)); Handler(Looper.getMainLooper()).post { Export.teilen(ctx, f) } }
+                        })
+                        DropdownMenuItem(text = { Text("Löschen", color = P.farben.ziegelrot) }, onClick = { menue = false; a.loeschenFahrzeug = v })
+                    }
+                }
+            }
+        }
+        if (v.bemerkung.isNotEmpty()) item { Text(v.bemerkung, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)) }
+        item { Spacer(Modifier.height(8.dp)) }
+        if (aktive.isEmpty()) item { Hinweis("Keine Fristen aktiv – über ⋯ → Bearbeiten einschalten.") }
+        kartenGruppe(aktive.map { eintragVon(v, it, true) }) { e -> e.frist?.let { a.fristEdit = v to it } }
+        item { Hinweis("Eine höhere F-Frist schließt die kleineren ein (F4 → F3, F2, F1). Antippen ändert das Prüfdatum.") }
+        item {
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(RoundedCornerShape(14.dp)).background(P.farben.akzent).clickable { einMenue = true },
+                        contentAlignment = Alignment.Center
+                    ) { Text("Eingesteuert", color = P.farben.aufAkzent, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
+                    DropdownMenu(einMenue, { einMenue = false }) {
+                        aktive.forEach { fr ->
+                            DropdownMenuItem(text = { Text(fristName(fr.id)) }, leadingIcon = { if (fr.eingesteuertAm != null) Icon(Icons.Filled.Check, null) },
+                                onClick = { einMenue = false; a.einsteuern(v, fr) })
+                        }
+                    }
+                }
+                Box(
+                    Modifier.weight(1f).heightIn(min = 50.dp).clip(RoundedCornerShape(14.dp)).background(P.farben.fuellung).clickable {
+                        aktive.filter { it.abgegebenAm == null }.minByOrNull { it.naechste?.index ?: Int.MAX_VALUE }?.let { a.fristAbgabe = v to it }
+                    },
+                    contentAlignment = Alignment.Center
+                ) { Text("Abgegeben …", color = P.farben.akzent, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
+            }
+        }
+    }
+}
