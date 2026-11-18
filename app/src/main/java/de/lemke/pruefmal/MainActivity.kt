@@ -90,6 +90,7 @@ fun App() {
         var ortLoeschen by remember { mutableStateOf(false) }
         var syncOffen by remember { mutableStateOf(false) }
         var backupOffen by remember { mutableStateOf(false) }
+        var fzExport by remember { mutableStateOf(false) }
         var kalenderOffen by remember { mutableStateOf(false) }
         var darstellungOffen by remember { mutableStateOf(false) }
         var importPaket by remember { mutableStateOf<Import.Paket?>(null) }
@@ -184,6 +185,7 @@ fun App() {
                                 menue = false
                                 thread { val f = Export.ics(ctx, d.termine(ort)); haupt.post { Export.teilen(ctx, f) } }
                             }
+                            MenuEintrag("Fahrzeuge exportieren …", Icons.Filled.LocalShipping, an) { menue = false; fzExport = true }
                             HorizontalDivider()
                             MenuEintrag("Importieren (Excel, CSV, PDF)", Icons.Filled.FileOpen) { menue = false; importWahl.launch(arrayOf("*/*")) }
                             val n = store.letzterImportAnzahl
@@ -275,6 +277,15 @@ fun App() {
         }
         if (syncOffen) SyncDialog { syncOffen = false }
         if (backupOffen) BackupDialog { backupOffen = false }
+        if (fzExport) FahrzeugExportDialog(ort) { tab, pdf ->
+            fzExport = false
+            if (tab != null) thread {
+                try {
+                    val f = if (pdf) Export.pdf(ctx, tab) else Export.csv(ctx, tab)
+                    haupt.post { Export.teilen(ctx, f) }
+                } catch (e: Exception) { haupt.post { meldung = "Export fehlgeschlagen." } }
+            }
+        }
         if (kalenderOffen) KalenderDialog(ort) { kalenderOffen = false }
         if (darstellungOffen) {
             AlertDialog(
@@ -638,4 +649,61 @@ private fun BackupDialog(onSchliessen: () -> Unit) {
         )
     }
     meldung?.let { m -> AlertDialog(onDismissRequest = { meldung = null }, text = { Text(m) }, confirmButton = { TextButton(onClick = { meldung = null }) { Text("OK") } }) }
+}
+
+// MARK: Fahrzeuge exportieren (anklicken)
+
+@Composable
+private fun FahrzeugExportDialog(ort: String, onFertig: (ExportTabelle?, Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    var alleOrte by remember { mutableStateOf(false) }
+    val liste = store.daten.fahrzeuge.filter { alleOrte || it.lagerort == ort }.sortedWith(compareBy({ it.lagerort }, { it.name }))
+    var auswahl by remember { mutableStateOf(store.daten.fahrzeuge.filter { it.lagerort == ort }.map { it.id }.toSet()) }
+
+    fun tabelle(): ExportTabelle? {
+        val g = liste.filter { it.id in auswahl }
+        if (g.isEmpty()) return null
+        return if (g.size == 1) Export.fahrzeug(g[0]) else Export.fahrzeuge("${if (alleOrte) "Alle Lagerorte" else ort} - Fahrzeuge", g)
+    }
+
+    AlertDialog(
+        onDismissRequest = { onFertig(null, true) },
+        title = { Text("Fahrzeuge exportieren") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(!alleOrte, { alleOrte = false }, label = { Text(ort) })
+                    Spacer(Modifier.width(6.dp))
+                    FilterChip(alleOrte, { alleOrte = true; auswahl = auswahl + store.daten.fahrzeuge.map { it.id } }, label = { Text("Alle Lagerorte") })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${liste.count { it.id in auswahl }} gewählt", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { auswahl = auswahl + liste.map { it.id } }) { Text("Alle") }
+                    TextButton(onClick = { auswahl = auswahl - liste.map { it.id }.toSet() }) { Text("Keine") }
+                }
+                liste.forEach { f ->
+                    Row(Modifier.fillMaxWidth().clickable { auswahl = if (f.id in auswahl) auswahl - f.id else auswahl + f.id },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(f.id in auswahl, { an -> auswahl = if (an) auswahl + f.id else auswahl - f.id })
+                        Column {
+                            Text(if (f.kennzeichen.isEmpty()) f.name else "${f.kennzeichen} · ${f.name}")
+                            Text(f.lagerort + if (f.faelligAnzahl > 0) " · ${f.faelligAnzahl} fällig" else "",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (liste.isEmpty()) Text("Keine Fahrzeuge vorhanden.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Im PDF steht beim Standort der Karten-Link – im PDF-Viewer antippen.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = { onFertig(tabelle(), false) }, enabled = liste.any { it.id in auswahl }) { Text("CSV") }
+                TextButton(onClick = { onFertig(tabelle(), true) }, enabled = liste.any { it.id in auswahl }) { Text("PDF", fontWeight = FontWeight.Bold) }
+            }
+        },
+        dismissButton = { TextButton(onClick = { onFertig(null, true) }) { Text("Abbrechen") } }
+    )
 }

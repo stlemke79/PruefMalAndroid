@@ -26,7 +26,9 @@ data class ExportTabelle(
     val spalten: List<String>,
     val breiten: List<Float>,          // Summe 786 (A4 quer)
     val zeilen: List<List<String>>,
-    val status: List<Status>
+    val status: List<Status>,
+    /** Karten-Links je Zeile: Spaltenindex → Link (im PDF als Link-Text, den PDF-Viewer anklickbar machen) */
+    val links: List<Map<Int, String>> = emptyList()
 )
 
 object Export {
@@ -103,7 +105,48 @@ object Export {
                     s.fristen.joinToString(", "),
                     if (s.lat != null && s.lon != null) "%.5f, %.5f".format(Locale.US, s.lat, s.lon) else "")
             },
-            status = liste.map { if (it.standort.amLagerort) Status.OK else Status.ABGEGEBEN }
+            status = liste.map { if (it.standort.amLagerort) Status.OK else Status.ABGEGEBEN },
+            links = liste.map { f ->
+                val s = f.standort
+                if (!s.amLagerort && s.lat != null && s.lon != null) mapOf(3 to Geo.kartenLink(s.lat, s.lon)) else emptyMap()
+            }
+        )
+    }
+
+    /** Mehrere Fahrzeuge mit allen aktiven Fristen in einer Tabelle */
+    fun fahrzeuge(titel: String, liste: List<Fahrzeug>): ExportTabelle {
+        val zeilen = mutableListOf<List<String>>()
+        val status = mutableListOf<Status>()
+        val links = mutableListOf<Map<Int, String>>()
+        for (f in liste) {
+            val s = f.standort
+            val karte = if (!s.amLagerort && s.lat != null && s.lon != null) Geo.kartenLink(s.lat, s.lon) else null
+            val name = if (f.kennzeichen.isEmpty()) f.name else "${f.kennzeichen} · ${f.name}"
+            f.fristen.filter { it.aktiv }.forEachIndexed { n, fr ->
+                val st = when (fr.status) {
+                    Status.ABGEGEBEN -> "abgegeben " + (fr.abgegebenAm?.let { fmtDatum(it) } ?: "")
+                    Status.UEBERFAELLIG -> "überfällig"
+                    Status.FAELLIG -> "fällig"
+                    Status.OK -> "ok"
+                    else -> ""
+                }
+                zeilen += listOf(
+                    if (n == 0) "$name\n${f.lagerort}" + (if (s.amLagerort) "" else "\nStandort: ${s.ort}") else "",
+                    fr.id, Frist.intervallText(fr.intervall), fr.eingesteuertAm?.let { fmtDatum(it) } ?: "",
+                    fr.letzte?.short ?: "", fr.naechste?.short ?: "", st, if (fr.abgegebenAm != null) fr.abgabeOrt else ""
+                )
+                status += fr.status
+                val l = mutableMapOf<Int, String>()
+                if (fr.abgegebenAm != null && fr.abgabeLat != null && fr.abgabeLon != null) l[7] = Geo.kartenLink(fr.abgabeLat, fr.abgabeLon)
+                else if (n == 0 && karte != null) l[0] = karte
+                links += l
+            }
+        }
+        return ExportTabelle(
+            titel = titel, dateiname = titel.replace(" ", "_"),
+            spalten = listOf("Fahrzeug", "Frist", "Intervall", "eingesteuert", "letzte Prüfung", "nächste Prüfung", "Status", "Abgabe-Ort"),
+            breiten = listOf(160f, 45f, 80f, 65f, 65f, 65f, 110f, 196f),
+            zeilen = zeilen, status = status, links = links
         )
     }
 
@@ -188,7 +231,8 @@ object Export {
         }
 
         neueSeite()
-        for ((i, z) in t.zeilen.withIndex()) {
+        for ((i, roh) in t.zeilen.withIndex()) {
+            val z = roh.mapIndexed { j, w -> t.links.getOrNull(i)?.get(j)?.let { l -> if (w.isEmpty()) w else w + "\n" + l } ?: w }
             val probeHoehe = (z.mapIndexed { j, w -> layout(w, schrift, t.breiten.getOrElse(j) { 60f }).height }.maxOrNull() ?: 10) + 6f
             if (y + probeHoehe > hoehe - rand) neueSeite()
             when (t.status.getOrNull(i)) {
