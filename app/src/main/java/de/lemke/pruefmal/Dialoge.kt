@@ -1,0 +1,556 @@
+package de.lemke.pruefmal
+
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
+import java.io.File
+import kotlin.concurrent.thread
+import kotlin.math.abs
+
+// MARK: Kleine Bausteine
+
+@Composable
+fun TextEingabeDialog(
+    titel: String, hinweis: String = "", start: String = "", knopf: String = "OK",
+    onFertig: (String) -> Unit, onAbbrechen: () -> Unit
+) {
+    var text by remember { mutableStateOf(start) }
+    AlertDialog(
+        onDismissRequest = onAbbrechen,
+        title = { Text(titel) },
+        text = {
+            Column {
+                if (hinweis.isNotEmpty()) Text(hinweis, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp))
+                OutlinedTextField(
+                    text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onFertig(text.trim()) }, enabled = text.isNotBlank()) { Text(knopf) } },
+        dismissButton = { TextButton(onClick = onAbbrechen) { Text("Abbrechen") } }
+    )
+}
+
+@Composable
+fun BestaetigenDialog(titel: String, text: String, knopf: String, onJa: () -> Unit, onNein: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onNein,
+        title = { Text(titel) },
+        text = { Text(text) },
+        confirmButton = { TextButton(onClick = onJa) { Text(knopf, color = P.farben.ziegelrot) } },
+        dismissButton = { TextButton(onClick = onNein) { Text("Abbrechen") } }
+    )
+}
+
+/** Abgabe-Ort abfragen (leer erlaubt) */
+@Composable
+fun AbgabeDialog(onFertig: (String) -> Unit, onAbbrechen: () -> Unit) {
+    var ort by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onAbbrechen,
+        title = { Text("Abgegeben") },
+        text = {
+            Column {
+                Text("Wo wurde es abgegeben?", modifier = Modifier.padding(bottom = 8.dp))
+                OutlinedTextField(ort, { ort = it }, singleLine = true, label = { Text("Ort (optional)") }, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { TextButton(onClick = { onFertig(ort.trim()) }) { Text("Abgegeben") } },
+        dismissButton = { TextButton(onClick = onAbbrechen) { Text("Abbrechen") } }
+    )
+}
+
+private val MONATE = listOf("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
+
+@Composable
+fun MonatDialog(titel: String, start: YM?, onFertig: (YM?) -> Unit, onAbbrechen: () -> Unit) {
+    var jahr by remember { mutableIntStateOf((start ?: YM.now()).year) }
+    var monat by remember { mutableIntStateOf((start ?: YM.now()).month) }
+    AlertDialog(
+        onDismissRequest = onAbbrechen,
+        title = { Text(titel) },
+        text = {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    IconButton(onClick = { jahr-- }) { Icon(Icons.Filled.ChevronLeft, "Jahr zurück") }
+                    Text("$jahr", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    IconButton(onClick = { jahr++ }) { Icon(Icons.Filled.ChevronRight, "Jahr vor") }
+                }
+                for (r in 0 until 3) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (c in 0 until 4) {
+                            val m = r * 4 + c + 1
+                            val gew = m == monat
+                            Box(
+                                Modifier.weight(1f).padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp))
+                                    .background(if (gew) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable { monat = m }.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(MONATE[m - 1], color = if (gew) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onFertig(YM(jahr, monat)) }) { Text("Übernehmen") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onFertig(null) }) { Text("Kein Datum") }
+                TextButton(onClick = onAbbrechen) { Text("Abbrechen") }
+            }
+        }
+    )
+}
+
+/** Zeile „Beschriftung … 04/27“, öffnet Monatsauswahl */
+@Composable
+fun MonatFeld(label: String, wert: YM?, onChange: (YM?) -> Unit) {
+    var offen by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { offen = true }.padding(vertical = 12.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, modifier = Modifier.weight(1f))
+        Text(wert?.short ?: "–", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        Icon(Icons.Filled.CalendarMonth, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 6.dp).size(18.dp))
+    }
+    if (offen) MonatDialog(label, wert, { onChange(it); offen = false }, { offen = false })
+}
+
+@Composable
+fun Feld(label: String, wert: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, zahl: Boolean = false, mehrzeilig: Boolean = false) {
+    OutlinedTextField(
+        wert, onChange, label = { Text(label) }, singleLine = !mehrzeilig, minLines = if (mehrzeilig) 2 else 1,
+        modifier = modifier.fillMaxWidth().padding(vertical = 3.dp),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (zahl) KeyboardType.Number else KeyboardType.Text,
+            capitalization = if (zahl) KeyboardCapitalization.None else KeyboardCapitalization.Sentences
+        )
+    )
+}
+
+@Composable
+fun Abschnitt(titel: String) {
+    Text(
+        titel.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)
+    )
+}
+
+/** Vollbild-Dialog mit Kopfzeile Abbrechen / Titel / Sichern */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorRahmen(
+    titel: String, sichernAktiv: Boolean = true, onAbbrechen: () -> Unit, onSichern: () -> Unit,
+    inhalt: @Composable ColumnScope.() -> Unit
+) {
+    Dialog(onDismissRequest = onAbbrechen, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = { Text(titel, maxLines = 1) },
+                    navigationIcon = { TextButton(onClick = onAbbrechen) { Text("Abbrechen") } },
+                    actions = { TextButton(onClick = onSichern, enabled = sichernAktiv) { Text("Sichern", fontWeight = FontWeight.Bold) } },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                )
+            }
+        ) { pad ->
+            Box(Modifier.fillMaxSize().padding(pad).imePadding(), contentAlignment = Alignment.TopCenter) {
+                Column(
+                    Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                    content = inhalt
+                )
+            }
+        }
+    }
+}
+
+// MARK: Foto
+
+@Composable
+fun FotoVollbild(bild: Bitmap, onSchliessen: () -> Unit) {
+    var skala by remember { mutableFloatStateOf(1f) }
+    var versatz by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var zug by remember { mutableFloatStateOf(0f) }
+    Dialog(onDismissRequest = onSchliessen, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = (1f - abs(zug) / 900f).coerceIn(0.3f, 1f)))
+                .pointerInput(Unit) {
+                    // Loslassen beobachten: weit genug nach oben/unten gewischt → schließen
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed })
+                        if (skala <= 1.01f && abs(zug) > 160f) onSchliessen() else zug = 0f
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        skala = (skala * zoom).coerceIn(1f, 5f)
+                        if (skala > 1.01f) { versatz += pan; zug = 0f }
+                        else { versatz = androidx.compose.ui.geometry.Offset.Zero; zug += pan.y }
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                bild.asImageBitmap(), "Foto", contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = skala; scaleY = skala
+                    translationX = versatz.x; translationY = versatz.y + zug
+                }
+            )
+            IconButton(onClick = onSchliessen, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
+                Icon(Icons.Filled.Close, "Schließen", tint = Color.White)
+            }
+        }
+    }
+}
+
+// MARK: Kal-Mat bearbeiten
+
+@Composable
+fun GeraetEditor(start: Geraet, neu: Boolean, onFertig: () -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    val d = store.daten
+    var g by remember { mutableStateOf(start) }
+    var fotoDa by remember { mutableStateOf(Fotos.datei(ctx, start.id).exists()) }
+    var fotoGeaendert by remember { mutableStateOf(false) }
+    var vorschau by remember { mutableStateOf<Bitmap?>(null) }
+    var gross by remember { mutableStateOf(false) }
+    var loeschenFrage by remember { mutableStateOf(false) }
+    var abgabeFrage by remember { mutableStateOf(false) }
+    var ortMenue by remember { mutableStateOf(false) }
+
+    LaunchedEffect(fotoDa, fotoGeaendert) {
+        vorschau = if (fotoDa) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Fotos.laden(ctx, g.id, 900) } else null
+    }
+
+    fun fotoUebernehmen(uri: Uri) {
+        thread {
+            val ok = Fotos.speichern(ctx, g.id, uri)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (ok) { fotoDa = true; fotoGeaendert = !fotoGeaendert; store.fotoGeaendert() }
+            }
+        }
+    }
+    val galerie = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(::fotoUebernehmen) }
+    var kameraUri by remember { mutableStateOf<Uri?>(null) }
+    val kamera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) kameraUri?.let(::fotoUebernehmen) }
+
+    // Vorschläge: gleicher Materialtext ↔ MatNr aus vorhandenen Einträgen
+    val bekannte = remember(d) { d.geraete.filter { it.materialtext.isNotEmpty() && it.versorgNr.isNotEmpty() }.distinctBy { it.materialtext + "|" + it.versorgNr } }
+    val vorschlaege = remember(g.materialtext, g.versorgNr, bekannte) {
+        val t = g.materialtext.trim().lowercase()
+        val m = g.versorgNr.trim().lowercase()
+        if (t.length < 2 && m.length < 2) emptyList()
+        else bekannte.filter {
+            (t.length >= 2 && it.materialtext.lowercase().contains(t) && !it.materialtext.equals(g.materialtext, true)) ||
+                (m.length >= 2 && it.versorgNr.lowercase().startsWith(m) && it.versorgNr != g.versorgNr)
+        }.take(4)
+    }
+
+    EditorRahmen(
+        titel = if (neu) "Neues Material" else "Material bearbeiten",
+        onAbbrechen = {
+            if (neu && fotoDa) { Fotos.loeschen(ctx, g.id); store.fotoGeaendert() }
+            onFertig()
+        },
+        onSichern = { store.speichern(g.copy(materialtext = g.materialtext.trim(), versorgNr = g.versorgNr.trim())); onFertig() }
+    ) {
+        Abschnitt("Lagerort")
+        Box {
+            OutlinedButton(onClick = { ortMenue = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(g.lagerort, modifier = Modifier.weight(1f)); Icon(Icons.Filled.ArrowDropDown, null)
+            }
+            DropdownMenu(ortMenue, { ortMenue = false }) {
+                d.lagerorte.forEach { o -> DropdownMenuItem(text = { Text(o) }, onClick = { g = g.copy(lagerort = o); ortMenue = false }) }
+            }
+        }
+
+        Abschnitt("Material")
+        Feld("Materialtext", g.materialtext, { v ->
+            var n = g.copy(materialtext = v)
+            if (g.versorgNr.isEmpty()) bekannte.firstOrNull { it.materialtext.equals(v.trim(), true) }?.let { n = n.copy(versorgNr = it.versorgNr) }
+            g = n
+        })
+        Feld("MatNr", g.versorgNr, { v ->
+            var n = g.copy(versorgNr = v)
+            if (g.materialtext.isEmpty()) bekannte.firstOrNull { it.versorgNr == v.trim() }?.let { n = n.copy(materialtext = it.materialtext) }
+            g = n
+        })
+        if (vorschlaege.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                vorschlaege.forEach { v ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { g = g.copy(materialtext = v.materialtext, versorgNr = v.versorgNr) }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Text("  ${v.materialtext} · ${v.versorgNr}", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+        Feld("SerialNr.", g.serialNr, { g = g.copy(serialNr = it) })
+        Feld("Equipment-Nr", g.equipmentNr, { g = g.copy(equipmentNr = it) })
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Feld("Menge", g.menge, { g = g.copy(menge = it) }, Modifier.weight(1f), zahl = true)
+            Feld("ME", g.me, { g = g.copy(me = it) }, Modifier.weight(1f))
+        }
+
+        Abschnitt("Prüfung")
+        MonatFeld("Letzte Prüfung", g.letztePruefung) { v ->
+            val alteVorschau = g.letztePruefung?.adding(12)
+            g = g.copy(
+                letztePruefung = v,
+                naechstePruefung = if (v != null && (g.naechstePruefung == null || g.naechstePruefung == alteVorschau)) v.adding(12) else g.naechstePruefung
+            )
+        }
+        MonatFeld("Nächste Prüfung", g.naechstePruefung) { g = g.copy(naechstePruefung = it) }
+        Text(
+            Erinnerungen.beschreibung(Daten(geraete = listOf(g.copy(abgegebenAm = null))).termine(null).firstOrNull()),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+            AktionsKnopf(
+                if (g.abgegebenAm != null) "Abgegeben ${fmtDatum(g.abgegebenAm!!)}" else "Abgegeben",
+                g.abgegebenAm != null, P.farben.stahlblau
+            ) {
+                if (g.abgegebenAm != null) g = g.copy(abgegebenAm = null, abgabeOrt = "") else abgabeFrage = true
+            }
+            if (g.abgegebenAm != null && g.abgabeOrt.isNotEmpty()) Text("  ${g.abgabeOrt}", color = P.farben.stahlblau)
+        }
+
+        Abschnitt("Foto")
+        vorschau?.let { b ->
+            Image(
+                b.asImageBitmap(), "Foto", contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(12.dp)).clickable { gross = true }
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+            OutlinedButton(onClick = { galerie.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                Icon(Icons.Filled.PhotoLibrary, null); Text(" Galerie")
+            }
+            OutlinedButton(onClick = {
+                val ordner = File(ctx.cacheDir, "kamera").apply { mkdirs() }
+                val f = File(ordner, "${g.id}.jpg")
+                val u = FileProvider.getUriForFile(ctx, ctx.packageName + ".dateien", f)
+                kameraUri = u
+                kamera.launch(u)
+            }) { Icon(Icons.Filled.PhotoCamera, null); Text(" Kamera") }
+            if (fotoDa) TextButton(onClick = { Fotos.loeschen(ctx, g.id); fotoDa = false; store.fotoGeaendert() }) {
+                Text("Entfernen", color = P.farben.ziegelrot)
+            }
+        }
+
+        Abschnitt("Bemerkungen")
+        Feld("Bemerkungen", g.bemerkung, { g = g.copy(bemerkung = it) }, mehrzeilig = true)
+
+        if (!neu) {
+            TextButton(onClick = { loeschenFrage = true }, modifier = Modifier.padding(top = 16.dp, bottom = 24.dp)) {
+                Icon(Icons.Filled.Delete, null, tint = P.farben.ziegelrot); Text(" Material löschen", color = P.farben.ziegelrot)
+            }
+        } else Spacer(Modifier.height(24.dp))
+    }
+
+    if (gross) vorschau?.let { FotoVollbild(Fotos.laden(ctx, g.id) ?: it) { gross = false } }
+    if (abgabeFrage) AbgabeDialog({ o -> g = g.copy(abgegebenAm = System.currentTimeMillis(), abgabeOrt = o); abgabeFrage = false }, { abgabeFrage = false })
+    if (loeschenFrage) BestaetigenDialog("Material löschen?", "„${g.titel}“ wird endgültig gelöscht.", "Löschen",
+        { store.loeschen(start); loeschenFrage = false; onFertig() }, { loeschenFrage = false })
+}
+
+// MARK: Feuerlöscher bearbeiten
+
+@Composable
+fun FeuerEditor(start: Feuerloescher, neu: Boolean, onFertig: () -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    var f by remember { mutableStateOf(start) }
+    var loeschenFrage by remember { mutableStateOf(false) }
+    EditorRahmen(if (neu) "Neuer Feuerlöscher" else "Feuerlöscher", onAbbrechen = onFertig, onSichern = { store.feuerSpeichern(f); onFertig() }) {
+        Abschnitt("Feuerlöscher")
+        Feld("Bezeichnung (z. B. PG 6)", f.bezeichnung, { f = f.copy(bezeichnung = it) })
+        Feld("Standort", f.standort, { f = f.copy(standort = it) })
+        Feld("Nummer", f.nummer, { f = f.copy(nummer = it) })
+        Abschnitt("Prüfung (alle 2 Jahre)")
+        MonatFeld("Letzte Prüfung", f.letztePruefung) { f = f.copy(letztePruefung = it) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
+            Text("Nächste Prüfung", modifier = Modifier.weight(1f))
+            Text(f.naechstePruefung?.short ?: "–", fontWeight = FontWeight.SemiBold)
+        }
+        Text(
+            Erinnerungen.beschreibung(Daten(feuerloescher = listOf(f.copy(abgegebenAm = null))).termine(null).firstOrNull()),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)
+        )
+        Abschnitt("Bemerkungen")
+        Feld("Bemerkungen", f.bemerkung, { f = f.copy(bemerkung = it) }, mehrzeilig = true)
+        if (!neu) TextButton(onClick = { loeschenFrage = true }, modifier = Modifier.padding(vertical = 16.dp)) {
+            Icon(Icons.Filled.Delete, null, tint = P.farben.ziegelrot); Text(" Feuerlöscher löschen", color = P.farben.ziegelrot)
+        }
+    }
+    if (loeschenFrage) BestaetigenDialog("Feuerlöscher löschen?", "„${f.titel}“ wird endgültig gelöscht.", "Löschen",
+        { store.feuerLoeschen(start); loeschenFrage = false; onFertig() }, { loeschenFrage = false })
+}
+
+// MARK: Fahrzeug
+
+/** Neues Fahrzeug: erst Name, dann Kennzeichen */
+@Composable
+fun FahrzeugNeuDialog(ort: String, onFertig: (Fahrzeug?) -> Unit) {
+    var schritt by remember { mutableIntStateOf(0) }
+    var name by remember { mutableStateOf("") }
+    if (schritt == 0) {
+        TextEingabeDialog("Neues Fahrzeug", "Name des Fahrzeugs (z. B. Wolf, Unimog)", knopf = "Weiter",
+            onFertig = { name = it; schritt = 1 }, onAbbrechen = { onFertig(null) })
+    } else {
+        var kz by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { onFertig(null) },
+            title = { Text("Kennzeichen") },
+            text = {
+                Column {
+                    Text("Kennzeichen für „$name“ (optional)", modifier = Modifier.padding(bottom = 8.dp))
+                    OutlinedTextField(kz, { kz = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+                }
+            },
+            confirmButton = { TextButton(onClick = { onFertig(Fahrzeug(lagerort = ort, name = name, kennzeichen = kz.trim())) }) { Text("Anlegen") } },
+            dismissButton = { TextButton(onClick = { onFertig(null) }) { Text("Abbrechen") } }
+        )
+    }
+}
+
+private val INTERVALLE = listOf(1, 3, 6, 12, 24, 36, 48, 60)
+
+@Composable
+fun IntervallWahl(wert: Int, onChange: (Int) -> Unit) {
+    var offen by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { offen = true }) { Text(Frist.intervallText(wert)); Icon(Icons.Filled.ArrowDropDown, null) }
+        DropdownMenu(offen, { offen = false }) {
+            (INTERVALLE + wert).distinct().sorted().forEach { m ->
+                DropdownMenuItem(text = { Text(Frist.intervallText(m)) }, onClick = { onChange(m); offen = false })
+            }
+        }
+    }
+}
+
+@Composable
+fun FahrzeugEditor(start: Fahrzeug, onFertig: () -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    var fz by remember { mutableStateOf(start) }
+    var loeschenFrage by remember { mutableStateOf(false) }
+    EditorRahmen("Fahrzeug", sichernAktiv = fz.name.isNotBlank(), onAbbrechen = onFertig, onSichern = { store.fahrzeugSpeichern(fz); onFertig() }) {
+        Abschnitt("Fahrzeug")
+        Feld("Name", fz.name, { fz = fz.copy(name = it) })
+        Feld("Kennzeichen", fz.kennzeichen, { fz = fz.copy(kennzeichen = it) })
+        Feld("Bemerkungen", fz.bemerkung, { fz = fz.copy(bemerkung = it) }, mehrzeilig = true)
+        Abschnitt("Fristen")
+        fz.fristen.forEach { fr ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Switch(fr.aktiv, { a -> fz = fz.copy(fristen = fz.fristen.map { if (it.id == fr.id) it.copy(aktiv = a) else it }) })
+                Text("  ${fr.id}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                IntervallWahl(fr.intervall) { m -> fz = fz.copy(fristen = fz.fristen.map { if (it.id == fr.id) it.copy(intervall = m) else it }) }
+            }
+        }
+        TextButton(onClick = { loeschenFrage = true }, modifier = Modifier.padding(vertical = 16.dp)) {
+            Icon(Icons.Filled.Delete, null, tint = P.farben.ziegelrot); Text(" Fahrzeug löschen", color = P.farben.ziegelrot)
+        }
+    }
+    if (loeschenFrage) BestaetigenDialog("Fahrzeug löschen?", "„${fz.anzeigeName}“ mit allen Fristen wird gelöscht.", "Löschen",
+        { store.fahrzeugLoeschen(start); loeschenFrage = false; onFertig() }, { loeschenFrage = false })
+}
+
+@Composable
+fun FristEditor(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    var fr by remember { mutableStateOf(start) }
+    EditorRahmen("${fr.id} – ${fz.anzeigeName}", onAbbrechen = onFertig, onSichern = { store.fristSpeichern(fz.id, fr); onFertig() }) {
+        Abschnitt("Frist")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Aktiv", modifier = Modifier.weight(1f)); Switch(fr.aktiv, { fr = fr.copy(aktiv = it) })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Intervall", modifier = Modifier.weight(1f)); IntervallWahl(fr.intervall) { fr = fr.copy(intervall = it) }
+        }
+        Abschnitt("Prüfung")
+        MonatFeld("Letzte Prüfung", fr.letzte) { v ->
+            fr = fr.copy(letzte = v, naechste = v?.adding(fr.intervall) ?: fr.naechste, eingesteuertAm = null, abgegebenAm = null, abgabeOrt = "")
+        }
+        MonatFeld("Nächste Prüfung", fr.naechste) { fr = fr.copy(naechste = it) }
+        Text(
+            Erinnerungen.beschreibung(Daten(fahrzeuge = listOf(fz.copy(fristen = listOf(fr.copy(abgegebenAm = null, aktiv = true))))).termine(null).firstOrNull()),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)
+        )
+        if (fr.eingesteuertAm != null || fr.abgegebenAm != null) {
+            Abschnitt("Stand")
+            fr.eingesteuertAm?.let { Text("Eingesteuert ${fmtDatum(it)}", color = P.farben.ocker) }
+            fr.abgegebenAm?.let { Text("Abgegeben ${fmtDatum(it)}" + if (fr.abgabeOrt.isEmpty()) "" else " – ${fr.abgabeOrt}", color = P.farben.stahlblau) }
+            Text("Wird beim Eintragen einer neuen letzten Prüfung zurückgesetzt.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+// MARK: Lagerort-Auswahl im Import
+
+@Composable
+fun OrtWahl(orte: List<String>, gewaehlt: String, neuName: String, onWahl: (String) -> Unit, onNeuName: (String) -> Unit) {
+    var offen by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { offen = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (gewaehlt == NEUER_ORT) "Neuer Lagerort …" else gewaehlt.ifEmpty { "Lagerort wählen" }, modifier = Modifier.weight(1f))
+            Icon(Icons.Filled.ArrowDropDown, null)
+        }
+        DropdownMenu(offen, { offen = false }) {
+            orte.forEach { o -> DropdownMenuItem(text = { Text(o) }, onClick = { onWahl(o); offen = false }) }
+            DropdownMenuItem(text = { Text("Neuer Lagerort …") }, leadingIcon = { Icon(Icons.Filled.Add, null) }, onClick = { onWahl(NEUER_ORT); offen = false })
+        }
+    }
+    if (gewaehlt == NEUER_ORT) OutlinedTextField(neuName, onNeuName, singleLine = true, label = { Text("Name des Lagerorts") },
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+}
+
+const val NEUER_ORT = "\u0000neu"
