@@ -90,6 +90,10 @@ data class Frist(
             Frist("F1", 1), Frist("F2", 6), Frist("F3", 12), Frist("F4", 24), Frist("DGUV3", 12)
         )
 
+        /** Stufe der F-Fristen (F1 = 1 … F4 = 4); eine höhere schließt alle kleineren ein */
+        fun fStufe(id: String): Int? =
+            if (id.length == 2 && id[0] == 'F' && id[1] in '1'..'4') id[1] - '0' else null
+
         fun intervallText(m: Int): String = when (m) {
             1 -> "monatlich"
             6 -> "halbjährlich"

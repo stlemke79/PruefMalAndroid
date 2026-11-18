@@ -385,6 +385,10 @@ fun FahrzeugAnsicht(fz: Fahrzeug, onBearbeiten: () -> Unit, onFrist: (Frist) -> 
                     Spacer(Modifier.width(290.dp))
                 }
             }
+            if (aktive.isNotEmpty()) item {
+                Text("Eine erledigte F-Frist setzt die kleineren mit (F4 → F3, F2, F1).", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
+            }
             if (aktive.isEmpty()) item { LeerHinweis(Icons.Filled.EventBusy, "Keine aktiven Fristen", "Über ✎ Fristen einschalten.") }
             items(aktive, key = { it.id }) { fr ->
                 val ein: () -> Unit = { setzen(fr, fr.copy(eingesteuertAm = if (fr.eingesteuertAm == null) System.currentTimeMillis() else null)) }

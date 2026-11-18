@@ -124,7 +124,22 @@ class Store private constructor(private val ctx: Context) {
     fun fristSpeichern(fahrzeugId: String, frist: Frist) {
         val l = daten.fahrzeuge.map { fz ->
             if (fz.id != fahrzeugId) fz
-            else fz.copy(fristen = fz.fristen.map { if (it.id == frist.id) frist else it })
+            else {
+                val alt = fz.fristen.firstOrNull { it.id == frist.id }
+                val neu = frist.letzte
+                val stufe = Frist.fStufe(frist.id)
+                fz.copy(fristen = fz.fristen.map { u ->
+                    val s = Frist.fStufe(u.id)
+                    when {
+                        u.id == frist.id -> frist
+                        // F4 schließt F3, F2, F1 ein; F3 → F2, F1; F2 → F1
+                        neu != null && neu != alt?.letzte && stufe != null && s != null && s < stufe &&
+                            (u.letzte == null || u.letzte < neu) ->
+                            u.copy(letzte = neu, naechste = neu.adding(u.intervall), eingesteuertAm = null, abgegebenAm = null, abgabeOrt = "")
+                        else -> u
+                    }
+                })
+            }
         }
         aendern(daten.copy(fahrzeuge = l))
     }
