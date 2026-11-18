@@ -1,0 +1,373 @@
+package de.lemke.pruefmal
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import java.util.Locale
+import kotlin.concurrent.thread
+
+// MARK: Standort holen (nur im Moment der Abgabe, kein Tracking)
+
+object Geo {
+    private val haupt = Handler(Looper.getMainLooper())
+
+    fun hatRecht(ctx: Context) =
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** Einmalige Position; Ergebnis auf dem Hauptthread */
+    @SuppressLint("MissingPermission")
+    fun position(ctx: Context, fertig: (Location?) -> Unit) {
+        if (!hatRecht(ctx)) { fertig(null); return }
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val anbieter = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).firstOrNull {
+            try { lm.isProviderEnabled(it) } catch (e: Exception) { false }
+        }
+        if (anbieter == null) { fertig(null); return }
+        try {
+            LocationManagerCompat.getCurrentLocation(lm, anbieter, android.os.CancellationSignal(), ContextCompat.getMainExecutor(ctx)) { l ->
+                fertig(l ?: try { lm.getLastKnownLocation(anbieter) ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) } catch (e: Exception) { null })
+            }
+        } catch (e: Exception) { fertig(null) }
+    }
+
+    /** Koordinate → „Kaserne/Straße, Stadt“ (im Hintergrund aufrufen) */
+    @Suppress("DEPRECATION")
+    fun adresse(ctx: Context, lat: Double, lon: Double): String? = try {
+        Geocoder(ctx, Locale.GERMANY).getFromLocation(lat, lon, 1)?.firstOrNull()?.let { a ->
+            val strasse = listOfNotNull(a.thoroughfare, a.subThoroughfare).joinToString(" ")
+            listOfNotNull(a.featureName?.takeIf { it != a.subThoroughfare && it != strasse }, strasse.ifEmpty { null }, a.locality)
+                .distinct().joinToString(", ").ifEmpty { null }
+        }
+    } catch (e: Exception) { null }
+
+    /** Text → Koordinate (im Hintergrund aufrufen) */
+    @Suppress("DEPRECATION")
+    fun koordinate(ctx: Context, text: String): Pair<Double, Double>? = try {
+        Geocoder(ctx, Locale.GERMANY).getFromLocationName(text, 1)?.firstOrNull()?.let { it.latitude to it.longitude }
+    } catch (e: Exception) { null }
+
+    fun kartenLink(lat: Double, lon: Double) = "https://maps.google.com/?q=%.6f,%.6f".format(Locale.US, lat, lon)
+
+    fun nachHaupt(f: () -> Unit) { haupt.post(f) }
+}
+
+// MARK: Abgabe eines Fahrzeugs – Ort einmal für mehrere Fristen
+
+@Composable
+fun FahrzeugAbgabeDialog(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    var ort by remember { mutableStateOf("") }
+    var gpsOrt by remember { mutableStateOf<String?>(null) }
+    var koord by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var sucht by remember { mutableStateOf(false) }
+    var hinweis by remember { mutableStateOf<String?>(null) }
+    var auswahl by remember { mutableStateOf(setOf<String>()) }
+    val andere = fz.fristen.filter { it.aktiv && it.abgegebenAm == null && it.id != start.id }
+
+    fun holen() {
+        sucht = true
+        Geo.position(ctx) { l ->
+            if (l == null) {
+                sucht = false
+                hinweis = if (Geo.hatRecht(ctx)) "Standort konnte nicht ermittelt werden (GPS an?). Bitte Ort eintippen."
+                else "Kein Zugriff auf den Standort – bitte erlauben oder Ort eintippen."
+                return@position
+            }
+            thread {
+                val text = Geo.adresse(ctx, l.latitude, l.longitude) ?: "%.5f, %.5f".format(Locale.US, l.latitude, l.longitude)
+                Geo.nachHaupt { koord = l.latitude to l.longitude; gpsOrt = text; ort = text; sucht = false; hinweis = null }
+            }
+        }
+    }
+    val erlaubnis = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (Geo.hatRecht(ctx)) holen() else hinweis = "Kein Zugriff auf den Standort – Ort bitte eintippen."
+    }
+
+    fun abgeben() {
+        val text = ort.trim()
+        sucht = true
+        thread {
+            val k = koord ?: if (text.isNotEmpty()) Geo.koordinate(ctx, text) else null
+            Geo.nachHaupt {
+                val jetzt = System.currentTimeMillis()
+                store.daten.fahrzeuge.firstOrNull { it.id == fz.id }?.fristen
+                    ?.filter { it.id == start.id || it.id in auswahl }
+                    ?.forEach { fr ->
+                        store.fristSpeichern(fz.id, fr.copy(abgegebenAm = jetzt, abgabeOrt = text, abgabeLat = k?.first, abgabeLon = k?.second))
+                    }
+                sucht = false
+                onFertig()
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!sucht) onFertig() },
+        title = { Text("${start.id} abgegeben") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Wo wurde ${fz.name} abgegeben?", modifier = Modifier.padding(bottom = 8.dp))
+                OutlinedTextField(ort, { v -> ort = v; if (v != gpsOrt) { koord = null; gpsOrt = null } },
+                    label = { Text("Ort, z. B. Burg oder Kaserne") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedButton(
+                    onClick = {
+                        if (Geo.hatRecht(ctx)) holen()
+                        else erlaubnis.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    },
+                    enabled = !sucht, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                ) {
+                    if (sucht) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Filled.MyLocation, null)
+                    Text("  Aktuellen Standort übernehmen")
+                }
+                koord?.let { (a, b) ->
+                    Text("%.5f, %.5f".format(Locale.US, a, b), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+                Text(hinweis ?: "Vor Ort: „Aktueller Standort“. Nachträglich: Stadt oder Adresse eintippen – die App sucht den Ort für die Karte.",
+                    style = MaterialTheme.typography.bodySmall, color = if (hinweis != null) P.farben.ziegelrot else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp))
+                if (andere.isNotEmpty()) {
+                    Text("Gleichzeitig abgegeben", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
+                    andere.forEach { fr ->
+                        Row(Modifier.fillMaxWidth().clickable { auswahl = if (fr.id in auswahl) auswahl - fr.id else auswahl + fr.id },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(fr.id in auswahl, { an -> auswahl = if (an) auswahl + fr.id else auswahl - fr.id })
+                            Text(fr.id, fontWeight = FontWeight.SemiBold)
+                            Text("  ${Frist.intervallText(fr.intervall)}", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = ::abgeben, enabled = !sucht) { Text("Abgeben", fontWeight = FontWeight.Bold) } },
+        dismissButton = { TextButton(onClick = onFertig, enabled = !sucht) { Text("Abbrechen") } }
+    )
+}
+
+// MARK: Reiter „Standorte“
+
+@Composable
+fun StandorteAnsicht(ort: String, onFahrzeug: (Fahrzeug) -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    val ui = remember { ctx.getSharedPreferences("ui", Context.MODE_PRIVATE) }
+    var alleOrte by rememberSaveable { mutableStateOf(ui.getBoolean("standorteAlle", false)) }
+    var empfaenger by remember { mutableStateOf(ui.getString("zugfuehrerMail", "") ?: "") }
+    var empfaengerDialog by remember { mutableStateOf(false) }
+    var fokus by remember { mutableStateOf<String?>(null) }
+
+    val liste = store.daten.fahrzeuge.filter { alleOrte || it.lagerort == ort }
+        .sortedWith(compareBy({ it.standort.amLagerort }, { it.lagerort }, { it.name }))
+    val pins = liste.filter { !it.standort.amLagerort && it.standort.hatKoordinaten }
+
+    fun mail(fahrzeuge: List<Fahrzeug>) {
+        fun zeile(f: Fahrzeug): String {
+            val s = f.standort
+            val name = (if (f.kennzeichen.isEmpty()) f.name else "${f.kennzeichen} · ${f.name}") + " (${f.lagerort})"
+            if (s.amLagerort) return "• $name: am Lagerort"
+            var z = "• $name: ${s.ort}, abgegeben ${s.seit?.let { fmtDatum(it) } ?: ""} zur ${s.fristen.joinToString("/")}"
+            if (s.lat != null && s.lon != null) z += "\n   Karte: ${Geo.kartenLink(s.lat, s.lon)}"
+            return z
+        }
+        val betreff = if (fahrzeuge.size == 1) {
+            val f = fahrzeuge.first(); val s = f.standort
+            val n = if (f.kennzeichen.isEmpty()) f.name else "${f.kennzeichen} ${f.name}"
+            if (s.amLagerort) "$n – am Lagerort ${f.lagerort}" else "$n – zur ${s.fristen.joinToString("/")} abgegeben"
+        } else "Fahrzeug-Standorte ${if (alleOrte) "alle Lagerorte" else ort} – Stand ${fmtDatum(System.currentTimeMillis())}"
+        val text = (listOf("Moin,", "", if (fahrzeuge.size == 1) "aktueller Standort:" else "aktuelle Standorte der Fahrzeuge:", "") +
+            fahrzeuge.map(::zeile) + listOf("", "Gesendet aus PrüfMal")).joinToString("\n")
+        val an = empfaenger.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
+        val uri = Uri.parse("mailto:" + an.joinToString(",") + "?subject=" + Uri.encode(betreff) + "&body=" + Uri.encode(text))
+        val i = Intent(Intent.ACTION_SENDTO, uri).apply {
+            putExtra(Intent.EXTRA_EMAIL, an.toTypedArray())
+            putExtra(Intent.EXTRA_SUBJECT, betreff)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        try { ctx.startActivity(i) } catch (e: Exception) {
+            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, betreff); putExtra(Intent.EXTRA_TEXT, text)
+            }, "Senden"))
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val breit = maxWidth >= 700.dp
+        LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(!alleOrte, { alleOrte = false; ui.edit().putBoolean("standorteAlle", false).apply() }, label = { Text(ort) })
+                    Spacer(Modifier.width(6.dp))
+                    FilterChip(alleOrte, { alleOrte = true; ui.edit().putBoolean("standorteAlle", true).apply() }, label = { Text("Alle Lagerorte") })
+                }
+            }
+            item {
+                if (pins.isEmpty()) {
+                    LeerHinweis(Icons.Filled.Map, "Kein Fahrzeug unterwegs",
+                        "Alle Fahrzeuge stehen am Lagerort. Beim „Abgegeben“ einer Frist wird der Standort hier eingetragen.")
+                } else {
+                    Karte(Modifier.height(if (breit) 380.dp else 280.dp)) {
+                        StandortKarte(pins, fokus, Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)))
+                    }
+                }
+            }
+            items(liste, key = { it.id }) { f ->
+                val s = f.standort
+                val farbe = if (s.amLagerort) MaterialTheme.colorScheme.primary else P.farben.stahlblau
+                val ortText = if (s.amLagerort) "am Lagerort ${f.lagerort}" else s.ort
+                val icon = when { s.amLagerort -> Icons.Filled.Home; s.hatKoordinaten -> Icons.Filled.Place; else -> Icons.Filled.LocationOff }
+                Karte(Modifier.clickable { if (s.hatKoordinaten && !s.amLagerort) fokus = f.id + "|" + System.nanoTime() }) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(icon, null, tint = farbe, modifier = Modifier.size(26.dp))
+                        Spacer(Modifier.width(10.dp))
+                        if (breit) {
+                            Column(Modifier.weight(1f)) {
+                                Text(f.name, fontWeight = FontWeight.SemiBold)
+                                Text(listOf(f.kennzeichen, if (alleOrte) f.lagerort else "").filter { it.isNotEmpty() }.joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(ortText, color = farbe, modifier = Modifier.weight(1.3f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(s.seit?.let { fmtDatum(it) } ?: "–", modifier = Modifier.width(80.dp))
+                            Text(s.fristen.joinToString(", "), modifier = Modifier.width(110.dp))
+                        } else {
+                            Column(Modifier.weight(1f)) {
+                                Text(if (f.kennzeichen.isEmpty()) f.name else "${f.kennzeichen} · ${f.name}", fontWeight = FontWeight.SemiBold)
+                                Text(ortText, color = farbe)
+                                if (!s.amLagerort) Text("seit ${s.seit?.let { fmtDatum(it) } ?: "–"} · ${s.fristen.joinToString(", ")}",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        IconButton(onClick = { mail(listOf(f)) }) { Icon(Icons.Filled.Email, "Per E-Mail senden", tint = MaterialTheme.colorScheme.primary) }
+                        IconButton(onClick = { onFahrzeug(f) }) { Icon(Icons.Filled.ChevronRight, "Fristen öffnen") }
+                    }
+                }
+            }
+            item {
+                Column(Modifier.padding(top = 8.dp)) {
+                    Button(onClick = { mail(liste) }, enabled = liste.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.Email, null); Text("  Übersicht per E-Mail senden")
+                    }
+                    TextButton(onClick = { empfaengerDialog = true }) {
+                        Text("Empfänger (Zugführer): " + empfaenger.ifEmpty { "nicht festgelegt" }, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text("Antippen zeigt das Fahrzeug auf der Karte. Mehrere Adressen mit Komma trennen – möglichst die dienstliche Adresse verwenden.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+
+    if (empfaengerDialog) {
+        var text by remember { mutableStateOf(empfaenger) }
+        AlertDialog(
+            onDismissRequest = { empfaengerDialog = false },
+            title = { Text("Empfänger") },
+            text = {
+                OutlinedTextField(text, { text = it }, label = { Text("E-Mail-Adressen der Zugführer") }, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    empfaenger = text.trim(); ui.edit().putString("zugfuehrerMail", empfaenger).apply(); empfaengerDialog = false
+                }) { Text("Speichern") }
+            },
+            dismissButton = { TextButton(onClick = { empfaengerDialog = false }) { Text("Abbrechen") } }
+        )
+    }
+}
+
+/** OpenStreetMap-Karte mit einem Pin pro Fahrzeug; fokus = „fahrzeugId|zeit“ */
+@Composable
+private fun StandortKarte(pins: List<Fahrzeug>, fokus: String?, modifier: Modifier) {
+    val ctx = LocalContext.current
+    remember {
+        Configuration.getInstance().load(ctx, ctx.getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
+        Configuration.getInstance().userAgentValue = ctx.packageName
+        true
+    }
+    var karte by remember { mutableStateOf<MapView?>(null) }
+    DisposableEffect(Unit) { onDispose { karte?.onDetach() } }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { c ->
+            MapView(c).apply {
+                setTileSource(TileSourceFactory.MAPNIK)
+                setMultiTouchControls(true)
+                zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
+                controller.setZoom(6.0)
+                controller.setCenter(GeoPoint(51.2, 10.4))
+                karte = this
+            }
+        },
+        update = { m ->
+            m.overlays.removeAll { it is Marker }
+            val punkte = pins.mapNotNull { f ->
+                val s = f.standort
+                val lat = s.lat ?: return@mapNotNull null
+                val lon = s.lon ?: return@mapNotNull null
+                val p = GeoPoint(lat, lon)
+                m.overlays.add(Marker(m).apply {
+                    position = p
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    title = if (f.kennzeichen.isEmpty()) f.name else "${f.kennzeichen} · ${f.name}"
+                    snippet = "${s.ort} · seit ${s.seit?.let { fmtDatum(it) } ?: "–"} · ${s.fristen.joinToString(", ")}"
+                })
+                f.id to p
+            }
+            m.invalidate()
+            val ziel = fokus?.substringBefore('|')?.let { id -> punkte.firstOrNull { it.first == id }?.second }
+            m.post {
+                when {
+                    ziel != null -> m.controller.animateTo(ziel, 14.0, 600L)
+                    punkte.size == 1 -> { m.controller.setZoom(12.0); m.controller.setCenter(punkte[0].second) }
+                    punkte.size > 1 -> try {
+                        m.zoomToBoundingBox(BoundingBox.fromGeoPointsSafe(punkte.map { it.second }).increaseByScale(1.4f), false, 60)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    )
+}

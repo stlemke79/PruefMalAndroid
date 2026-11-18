@@ -78,7 +78,9 @@ data class Frist(
     val naechste: YM? = null,
     val eingesteuertAm: Long? = null,
     val abgegebenAm: Long? = null,
-    val abgabeOrt: String = ""
+    val abgabeOrt: String = "",
+    val abgabeLat: Double? = null,      // Standort bei Abgabe (nur Fahrzeug-Fristen)
+    val abgabeLon: Double? = null
 ) {
     val vorlauf: Int get() = if (intervall > 1) 1 else 0
     val status: Status get() = if (abgegebenAm != null) Status.ABGEGEBEN else fristStatus(naechste, vorlauf)
@@ -105,6 +107,13 @@ data class Frist(
     }
 }
 
+/** Wo steht ein Fahrzeug? Letzte Abgabe mit Ort – sonst am Lagerort */
+data class FahrzeugStandort(
+    val ort: String, val lat: Double?, val lon: Double?, val seit: Long?, val fristen: List<String>, val amLagerort: Boolean
+) {
+    val hatKoordinaten: Boolean get() = lat != null && lon != null
+}
+
 data class Fahrzeug(
     val id: String = neueId(),
     val lagerort: String,
@@ -115,6 +124,14 @@ data class Fahrzeug(
 ) {
     val faelligAnzahl: Int get() = fristen.count { it.istFaellig }
     val anzeigeName: String get() = if (kennzeichen.isEmpty()) name else "$kennzeichen · $name"
+
+    val standort: FahrzeugStandort
+        get() {
+            val abg = fristen.filter { it.aktiv && it.abgegebenAm != null }.sortedByDescending { it.abgegebenAm }
+            val neu = abg.firstOrNull() ?: return FahrzeugStandort(lagerort, null, null, null, emptyList(), true)
+            return FahrzeugStandort(neu.abgabeOrt.ifEmpty { "unbekannt" }, neu.abgabeLat, neu.abgabeLon, neu.abgegebenAm,
+                abg.filter { it.abgabeOrt == neu.abgabeOrt }.map { it.id }, false)
+        }
 
     /** Fehlende Standard-Fristen ergänzen und in Standard-Reihenfolge bringen */
     fun ergaenzt(): Fahrzeug {
@@ -242,7 +259,9 @@ object DatenJson {
         naechste = o.ym("naechste"),
         eingesteuertAm = o.datum("eingesteuertAm"),
         abgegebenAm = o.datum("abgegebenAm"),
-        abgabeOrt = o.text("abgabeOrt")
+        abgabeOrt = o.text("abgabeOrt"),
+        abgabeLat = if (o.has("abgabeLat") && !o.isNull("abgabeLat")) o.getDouble("abgabeLat") else null,
+        abgabeLon = if (o.has("abgabeLon") && !o.isNull("abgabeLon")) o.getDouble("abgabeLon") else null
     )
 
     private fun frist(f: Frist) = JSONObject().apply {
@@ -250,6 +269,8 @@ object DatenJson {
         setzeYm("letzte", f.letzte); setzeYm("naechste", f.naechste)
         setzeDatum("eingesteuertAm", f.eingesteuertAm); setzeDatum("abgegebenAm", f.abgegebenAm)
         put("abgabeOrt", f.abgabeOrt)
+        f.abgabeLat?.let { put("abgabeLat", it) }
+        f.abgabeLon?.let { put("abgabeLon", it) }
     }
 
     private fun fahrzeug(o: JSONObject) = Fahrzeug(

@@ -90,6 +90,23 @@ object Export {
         )
     }
 
+    fun standorte(ort: String, fahrzeuge: List<Fahrzeug>): ExportTabelle {
+        val liste = fahrzeuge.sortedWith(compareBy({ it.lagerort }, { it.name }))
+        return ExportTabelle(
+            titel = "$ort - Fahrzeug-Standorte",
+            dateiname = "${ort.replace(" ", "_")}_Standorte",
+            spalten = listOf("Fahrzeug", "Kennzeichen", "Lagerort", "Standort", "seit", "Fristen", "Koordinaten"),
+            breiten = listOf(130f, 100f, 70f, 200f, 60f, 90f, 136f),
+            zeilen = liste.map { f ->
+                val s = f.standort
+                listOf(f.name, f.kennzeichen, f.lagerort, if (s.amLagerort) "am Lagerort" else s.ort, s.seit?.let { fmtDatum(it) } ?: "",
+                    s.fristen.joinToString(", "),
+                    if (s.lat != null && s.lon != null) "%.5f, %.5f".format(Locale.US, s.lat, s.lon) else "")
+            },
+            status = liste.map { if (it.standort.amLagerort) Status.OK else Status.ABGEGEBEN }
+        )
+    }
+
     fun plan(titel: String, termine: List<Termin>) = ExportTabelle(
         titel = titel,
         dateiname = titel.replace(" ", "_"),

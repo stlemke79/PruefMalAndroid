@@ -128,6 +128,10 @@ fun App() {
         fun exportieren(pdf: Boolean) {
             val tab: ExportTabelle = when {
                 reiter == "plan" -> Export.plan("$ort - Prüfplan", d.termine(ort))
+                reiter == "standorte" -> {
+                    val alle = ui.getBoolean("standorteAlle", false)
+                    Export.standorte(if (alle) "Alle Lagerorte" else ort, d.fahrzeuge.filter { alle || it.lagerort == ort })
+                }
                 reiter == "feuer" -> Export.feuer(ort, d.feuerloescher.filter { it.lagerort == ort })
                 reiter.startsWith("fz:") -> Export.fahrzeug(fahrzeuge.first { "fz:" + it.id == reiter })
                 else -> Export.kalmat(ort, d.geraete.filter { it.lagerort == ort }.sortedBy { it.naechstePruefung?.index ?: Int.MAX_VALUE })
@@ -209,6 +213,7 @@ fun App() {
                     // Reiter
                     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
                         item { ReiterChip("Prüfplan", Icons.Filled.CalendarMonth, reiter == "plan", d.termine(ort).count { it.status == Status.UEBERFAELLIG || it.status == Status.FAELLIG }) { reiter = "plan" } }
+                        item { ReiterChip("Standorte", Icons.Filled.Map, reiter == "standorte", 0) { reiter = "standorte" } }
                         item { ReiterChip("Kal-Mat", Icons.Filled.Build, reiter == "kalmat", d.geraete.count { it.lagerort == ort && it.istFaellig }) { reiter = "kalmat" } }
                         item { ReiterChip("Feuerlöscher", Icons.Filled.LocalFireDepartment, reiter == "feuer", d.feuerloescher.count { it.lagerort == ort && it.istFaellig }) { reiter = "feuer" } }
                         items(fahrzeuge, key = { it.id }) { fz ->
@@ -219,6 +224,10 @@ fun App() {
                     Box(Modifier.weight(1f)) {
                         when {
                             reiter == "plan" -> PlanAnsicht(ort, ::zielOeffnen) { kalenderOffen = true }
+                            reiter == "standorte" -> StandorteAnsicht(ort) { fz ->
+                                if (fz.lagerort != ort) ort = fz.lagerort
+                                reiter = "fz:" + fz.id
+                            }
                             reiter == "feuer" -> FeuerListe(ort) { feuerEdit = it to false }
                             reiter.startsWith("fz:") -> fahrzeuge.firstOrNull { "fz:" + it.id == reiter }?.let { fz ->
                                 FahrzeugAnsicht(fz, onBearbeiten = { fahrzeugEdit = fz }, onFrist = { fr -> fristEdit = fz to fr })

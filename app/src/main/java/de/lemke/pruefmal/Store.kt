@@ -121,7 +121,8 @@ class Store private constructor(private val ctx: Context) {
     fun fahrzeugLoeschen(f: Fahrzeug) =
         aendern(daten.copy(fahrzeuge = daten.fahrzeuge.filter { it.id != f.id }))
 
-    fun fristSpeichern(fahrzeugId: String, frist: Frist) {
+    fun fristSpeichern(fahrzeugId: String, f: Frist) {
+        val frist = if (f.abgegebenAm == null) f.copy(abgabeLat = null, abgabeLon = null) else f
         val l = daten.fahrzeuge.map { fz ->
             if (fz.id != fahrzeugId) fz
             else {

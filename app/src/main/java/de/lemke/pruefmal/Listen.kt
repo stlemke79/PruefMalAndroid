@@ -368,6 +368,9 @@ fun FahrzeugAnsicht(fz: Fahrzeug, onBearbeiten: () -> Unit, onFrist: (Frist) -> 
                             Text(fz.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             if (fz.kennzeichen.isNotEmpty()) Text(fz.kennzeichen, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (fz.bemerkung.isNotEmpty()) Text(fz.bemerkung, style = MaterialTheme.typography.bodySmall)
+                            val st = fz.standort
+                            if (!st.amLagerort) Text("Standort: ${st.ort} · seit ${st.seit?.let { fmtDatum(it) } ?: "–"}",
+                                color = P.farben.stahlblau, style = MaterialTheme.typography.bodySmall)
                         }
                         val n = fz.faelligAnzahl
                         if (n > 0) Text("$n fällig", color = P.farben.ocker, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 8.dp))
@@ -425,9 +428,7 @@ fun FahrzeugAnsicht(fz: Fahrzeug, onBearbeiten: () -> Unit, onFrist: (Frist) -> 
             }
         }
     }
-    abgabe?.let { fr ->
-        AbgabeDialog({ o -> store.fristSpeichern(fz.id, fr.copy(abgegebenAm = System.currentTimeMillis(), abgabeOrt = o)); abgabe = null }, { abgabe = null })
-    }
+    abgabe?.let { fr -> FahrzeugAbgabeDialog(fz, fr) { abgabe = null } }
 }
 
 // ---------------------------------------------------------------------------------------------
