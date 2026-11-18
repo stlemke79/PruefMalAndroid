@@ -146,4 +146,38 @@ object Sync {
             }
         }
     }
+
+    // MARK: Unterordner (z. B. „Backups“)
+
+    private fun unterordnerId(ctx: Context, baum: Uri, name: String, erstellen: Boolean): String? {
+        val root = wurzelId(baum)
+        kinder(ctx, baum, root).firstOrNull { it.name == name }?.let { return it.id }
+        if (!erstellen) return null
+        val u = findeOderErstelle(ctx, baum, root, name, DocumentsContract.Document.MIME_TYPE_DIR) ?: return null
+        return DocumentsContract.getDocumentId(u)
+    }
+
+    /** Dateien im Unterordner: Name → Uri */
+    fun unterordnerDateien(ctx: Context, ordnerName: String): List<Pair<String, Uri>> {
+        val baum = ordner(ctx) ?: return emptyList()
+        val id = unterordnerId(ctx, baum, ordnerName, false) ?: return emptyList()
+        return kinder(ctx, baum, id).map { it.name to DocumentsContract.buildDocumentUriUsingTree(baum, it.id) }
+    }
+
+    fun unterordnerSchreiben(ctx: Context, ordnerName: String, dateiName: String, text: String): Boolean {
+        val baum = ordner(ctx) ?: return false
+        return try {
+            val id = unterordnerId(ctx, baum, ordnerName, true) ?: return false
+            val datei = findeOderErstelle(ctx, baum, id, dateiName, "application/json") ?: return false
+            ctx.contentResolver.openOutputStream(datei, "wt")?.use { it.write(text.toByteArray()) }
+            true
+        } catch (e: Exception) { false }
+    }
+
+    fun loeschen(ctx: Context, uri: Uri) {
+        try { DocumentsContract.deleteDocument(ctx.contentResolver, uri) } catch (_: Exception) {}
+    }
+
+    fun textLesen(ctx: Context, uri: Uri): String? =
+        try { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } } catch (e: Exception) { null }
 }

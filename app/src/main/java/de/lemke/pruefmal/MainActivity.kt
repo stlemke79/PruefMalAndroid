@@ -47,13 +47,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Erinnerungen.einplanen(this)
+        Backup.einplanen(this)
         setContent { App() }
     }
 
     override fun onResume() {
         super.onResume()
         Store.get(this).abgleichen()
-        thread { Erinnerungen.jetztPruefen(applicationContext) }
+        thread {
+            Erinnerungen.jetztPruefen(applicationContext)
+            Backup.pruefen(applicationContext)          // Monats-Backup fällig? (ggf. nachholen)
+        }
     }
 }
 
@@ -85,6 +89,7 @@ fun App() {
         var neuerOrt by remember { mutableStateOf(false) }
         var ortLoeschen by remember { mutableStateOf(false) }
         var syncOffen by remember { mutableStateOf(false) }
+        var backupOffen by remember { mutableStateOf(false) }
         var kalenderOffen by remember { mutableStateOf(false) }
         var darstellungOffen by remember { mutableStateOf(false) }
         var importPaket by remember { mutableStateOf<Import.Paket?>(null) }
@@ -183,6 +188,7 @@ fun App() {
                             }
                             HorizontalDivider()
                             MenuEintrag("Abgleich mit iPhone/iPad", Icons.Filled.Sync) { menue = false; syncOffen = true }
+                            MenuEintrag("Backup", Icons.Filled.Backup) { menue = false; backupOffen = true }
                             MenuEintrag("Kalender", Icons.Filled.CalendarMonth) { menue = false; kalenderOffen = true }
                             MenuEintrag("Darstellung", Icons.Filled.DarkMode) { menue = false; darstellungOffen = true }
                         }
@@ -259,6 +265,7 @@ fun App() {
             })
         }
         if (syncOffen) SyncDialog { syncOffen = false }
+        if (backupOffen) BackupDialog { backupOffen = false }
         if (kalenderOffen) KalenderDialog(ort) { kalenderOffen = false }
         if (darstellungOffen) {
             AlertDialog(
@@ -540,4 +547,86 @@ private fun KalenderOption(titel: String, unter: String, gew: Boolean, onClick: 
             if (unter.isNotEmpty()) Text(unter, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+// MARK: Backup
+
+@Composable
+private fun BackupDialog(onSchliessen: () -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    var liste by remember { mutableStateOf<List<Backup.Info>?>(null) }
+    var meldung by remember { mutableStateOf<String?>(null) }
+    var frage by remember { mutableStateOf<Backup.Info?>(null) }
+    fun laden() = thread { val l = Backup.liste(ctx); haupt.post { liste = l } }
+    LaunchedEffect(Unit) { laden() }
+    fun zeit(ms: Long) = fmtDatum(ms, lang = true) + " " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.GERMANY).format(java.util.Date(ms))
+    val naechster = Backup.naechsterTermin()
+
+    AlertDialog(
+        onDismissRequest = onSchliessen,
+        title = { Text("Backup") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                val l = liste
+                when {
+                    l == null -> Text("Wird geladen …")
+                    l.isEmpty() -> Text("Noch kein Backup vorhanden.")
+                    else -> {
+                        val b = l.first()
+                        Text("Letztes Backup: ${zeit(b.erstellt)}", fontWeight = FontWeight.SemiBold)
+                        Text("von ${b.geraet} (${if (b.automatisch) "automatisch" else "manuell"}) · ${if (b.imOrdner) "Abgleich-Ordner" else "nur dieses Gerät"}",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Text("Nächstes automatisches: %02d.%02d.%d 20:00".format(naechster.dayOfMonth, naechster.monthValue, naechster.year),
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                Button(onClick = {
+                    val d = store.daten
+                    thread {
+                        val ok = Backup.erstellen(ctx, d, automatisch = false)
+                        haupt.post { meldung = if (ok) "Backup erstellt." else "Backup konnte nicht gespeichert werden."; laden() }
+                    }
+                }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { Icon(Icons.Filled.Backup, null); Text(" Jetzt Backup erstellen") }
+                Text("Automatisch am letzten Tag des Monats um 20:00 – auf Android auch bei geschlossener App. Hat schon ein anderes Gerät das Backup " +
+                    "für den Monat gemacht, wird keins doppelt angelegt. Backups liegen im Abgleich-Ordner unter „Backups“. Fotos werden nicht mitgesichert.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                if (!l.isNullOrEmpty()) {
+                    Text("Wiederherstellen", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
+                    l.forEach { b ->
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { frage = b }.padding(vertical = 6.dp, horizontal = 4.dp)) {
+                            Text(zeit(b.erstellt))
+                            Text("${b.geraet} · ${if (b.automatisch) "automatisch" else "manuell"} · ${if (b.imOrdner) "Abgleich-Ordner" else "nur dieses Gerät"}",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onSchliessen) { Text("Fertig") } }
+    )
+    frage?.let { b ->
+        AlertDialog(
+            onDismissRequest = { frage = null },
+            title = { Text("Backup wiederherstellen?") },
+            text = { Text("Alle aktuellen Daten werden durch das Backup vom ${zeit(b.erstellt)} ersetzt – auch auf den anderen Geräten. Der jetzige Stand wird vorher gesichert.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    frage = null
+                    val aktuell = store.daten
+                    thread {
+                        Backup.erstellen(ctx, aktuell, automatisch = false)
+                        val d = Backup.inhalt(ctx, b)
+                        haupt.post {
+                            if (d != null) { store.wiederherstellen(d); meldung = "Backup wiederhergestellt. Der vorherige Stand wurde gesichert." }
+                            else meldung = "Backup konnte nicht gelesen werden."
+                            laden()
+                        }
+                    }
+                }) { Text("Wiederherstellen", color = P.farben.ziegelrot) }
+            },
+            dismissButton = { TextButton(onClick = { frage = null }) { Text("Abbrechen") } }
+        )
+    }
+    meldung?.let { m -> AlertDialog(onDismissRequest = { meldung = null }, text = { Text(m) }, confirmButton = { TextButton(onClick = { meldung = null }) { Text("OK") } }) }
 }

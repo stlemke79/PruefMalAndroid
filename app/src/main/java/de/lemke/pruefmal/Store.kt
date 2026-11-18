@@ -144,6 +144,16 @@ class Store private constructor(private val ctx: Context) {
         aendern(daten.copy(fahrzeuge = l))
     }
 
+    // MARK: Backup
+    /** Stand aus Backup übernehmen – wird neu gestempelt und an die anderen Geräte verteilt */
+    fun wiederherstellen(d: Daten) {
+        aendern(d.copy(fahrzeuge = d.fahrzeuge.map { it.ergaenzt() }))
+        if (Sync.aktiv(ctx)) thread {
+            Sync.fotosHolen(ctx, d.geraete.map { it.id })
+            haupt.post { fotoGeaendert() }
+        }
+    }
+
     // MARK: Lagerorte
     fun ortAnlegen(name: String): Boolean {
         val n = name.trim()

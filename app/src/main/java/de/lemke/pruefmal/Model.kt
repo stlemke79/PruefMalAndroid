@@ -87,7 +87,8 @@ data class Frist(
     companion object {
         val standard = listOf(
             Frist("TMP", 24), Frist("UVV", 12), Frist("SP", 6),
-            Frist("F1", 1), Frist("F2", 6), Frist("F3", 12), Frist("F4", 24), Frist("DGUV3", 12)
+            Frist("F1", 1), Frist("F2", 6), Frist("F3", 12), Frist("F4", 24), Frist("DGUV3", 12),
+            Frist("CO", 12)   // CO-Prüfung
         )
 
         /** Stufe der F-Fristen (F1 = 1 … F4 = 4); eine höhere schließt alle kleineren ein */
