@@ -729,7 +729,7 @@ fun PruefungEditor(start: Pruefung, neu: Boolean, onFertig: () -> Unit) {
         TextButton(onClick = {
             p = p.copy(letztePruefung = YM.now(), naechstePruefung = YM.now().adding(p.intervall), eingesteuertAm = null, abgegebenAm = null, abgabeOrt = "")
         }) { Icon(Icons.Filled.CheckCircle, null); Text(" Prüfung erledigt (diesen Monat)") }
-        Text("„Nächste Prüfung“ wird aus letzter Prüfung + Gültigkeit berechnet. Erinnerung am 1. des Vormonats und des Fälligkeitsmonats um 9:00.",
+        Text("„Nächste Prüfung“ wird aus letzter Prüfung + Gültigkeit berechnet. Erinnerungen wie unter Einstellungen → Erinnerungen eingestellt.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp))
         FotoAbschnitt(start.id)
         Abschnitt("Bemerkungen")
@@ -740,4 +740,53 @@ fun PruefungEditor(start: Pruefung, neu: Boolean, onFertig: () -> Unit) {
     }
     if (loeschenFrage) BestaetigenDialog("Prüfung löschen?", "„${p.titel}“ wird endgültig gelöscht.", "Löschen",
         { store.pruefungLoeschen(start); loeschenFrage = false; onFertig() }, { loeschenFrage = false })
+}
+
+// MARK: Einstellungen → Erinnerungen (bis zu 3, Tag, Uhrzeit)
+
+@Composable
+fun ErinnerungDialog(onFertig: () -> Unit) {
+    val ctx = LocalContext.current
+    var e by remember { mutableStateOf(Erinnerungen.einstellung) }
+    val optionen = listOf(-1, 0, 1, 2, 3, 6)
+    fun name(v: Int) = when (v) { -1 -> "Aus"; 0 -> "Im Fälligkeitsmonat"; 1 -> "1 Monat vorher"; else -> "$v Monate vorher" }
+    AlertDialog(
+        onDismissRequest = onFertig,
+        title = { Text("Erinnerungen") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                (0..2).forEach { i ->
+                    var offen by remember { mutableStateOf(false) }
+                    Text("${i + 1}. Erinnerung", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    Box {
+                        OutlinedButton(onClick = { offen = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text(name(e.vor[i]), modifier = Modifier.weight(1f)); Icon(Icons.Filled.ArrowDropDown, null)
+                        }
+                        DropdownMenu(offen, { offen = false }) {
+                            optionen.forEach { o ->
+                                DropdownMenuItem(text = { Text(name(o)) }, onClick = {
+                                    e = e.copy(vor = e.vor.toMutableList().also { it[i] = o }); offen = false
+                                })
+                            }
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
+                    Text("Am ${e.tag}. des Monats", modifier = Modifier.weight(1f))
+                    IconButton(onClick = { if (e.tag > 1) e = e.copy(tag = e.tag - 1) }) { Icon(Icons.Filled.Remove, "früher") }
+                    IconButton(onClick = { if (e.tag < 28) e = e.copy(tag = e.tag + 1) }) { Icon(Icons.Filled.Add, "später") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Uhrzeit ${e.uhrzeit}", modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        android.app.TimePickerDialog(ctx, { _, h, m -> e = e.copy(stunde = h, minute = m) }, e.stunde, e.minute, true).show()
+                    }) { Text("Ändern") }
+                }
+                Text("Gilt für alle Bereiche, nur auf diesem Gerät. Monatliche Fristen (F1) erinnern nur im Fälligkeitsmonat.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { Erinnerungen.speichern(ctx, e); onFertig() }) { Text("Sichern") } },
+        dismissButton = { TextButton(onClick = onFertig) { Text("Abbrechen") } }
+    )
 }

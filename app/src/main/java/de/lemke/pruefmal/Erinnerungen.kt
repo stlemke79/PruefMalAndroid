@@ -31,6 +31,32 @@ import java.util.concurrent.TimeUnit
 object Erinnerungen {
     private const val KANAL = "fristen"
 
+    // Einstellbar (pro Gerät): bis zu 3 × „… Monate vorher“ (-1 aus, 0 Fälligkeitsmonat), Tag im Monat, Uhrzeit
+    data class Einstellung(val vor: List<Int> = listOf(1, 0, -1), val tag: Int = 1, val stunde: Int = 9, val minute: Int = 0) {
+        val aktiv: List<Int> get() = vor.filter { it >= 0 }.distinct().sortedDescending()
+        val uhrzeit: String get() = "%d:%02d".format(stunde, minute)
+        val zusammenfassung: String get() =
+            if (aktiv.isEmpty()) "aus" else aktiv.joinToString(" + ") { if (it == 0) "Fälligkeitsmonat" else "$it Mon. vorher" } + " · $tag., $uhrzeit"
+    }
+    var einstellung = Einstellung()
+        private set
+
+    fun laden(ctx: Context) {
+        val p = ctx.getSharedPreferences("erinnerungen", Context.MODE_PRIVATE)
+        einstellung = Einstellung(listOf(p.getInt("e1", 1), p.getInt("e2", 0), p.getInt("e3", -1)),
+            p.getInt("tag", 1).coerceIn(1, 28), p.getInt("stunde", 9), p.getInt("minute", 0))
+    }
+
+    fun speichern(ctx: Context, e: Einstellung) {
+        ctx.getSharedPreferences("erinnerungen", Context.MODE_PRIVATE).edit()
+            .putInt("e1", e.vor[0]).putInt("e2", e.vor[1]).putInt("e3", e.vor[2])
+            .putInt("tag", e.tag).putInt("stunde", e.stunde).putInt("minute", e.minute).apply()
+        einstellung = e
+        einplanen(ctx, neu = true)
+    }
+
+    fun wannText(vor: Int): String = when (vor) { 0 -> "jetzt"; 1 -> "nächsten Monat"; else -> "in $vor Monaten" }
+
     fun kanalAnlegen(ctx: Context) {
         if (Build.VERSION.SDK_INT >= 26) {
             val k = NotificationChannel(KANAL, "Prüffristen", NotificationManager.IMPORTANCE_DEFAULT)
@@ -40,16 +66,17 @@ object Erinnerungen {
     }
 
     /** Täglichen Job einplanen (startet am nächsten 9:00) */
-    fun einplanen(ctx: Context) {
+    fun einplanen(ctx: Context, neu: Boolean = false) {
         kanalAnlegen(ctx)
+        laden(ctx)
         val jetzt = LocalDateTime.now()
-        var ziel = jetzt.toLocalDate().atTime(9, 0)
+        var ziel = jetzt.toLocalDate().atTime(einstellung.stunde, einstellung.minute)
         if (!ziel.isAfter(jetzt)) ziel = ziel.plusDays(1)
         val verzoegerung = Duration.between(jetzt, ziel).toMinutes()
         val auftrag = PeriodicWorkRequestBuilder<ErinnerungsWorker>(1, TimeUnit.DAYS)
             .setInitialDelay(verzoegerung, TimeUnit.MINUTES)
             .build()
-        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("erinnerungen", ExistingPeriodicWorkPolicy.KEEP, auftrag)
+        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("erinnerungen", if (neu) ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE else ExistingPeriodicWorkPolicy.KEEP, auftrag)
     }
 
     fun darf(ctx: Context): Boolean =
@@ -65,32 +92,36 @@ object Erinnerungen {
     }
 
     /** Erinnerungstermine eines Termins (Monat + ob Vorwarnung) */
-    fun termine(t: Termin): List<Pair<YM, Boolean>> =
-        (if (t.mitVorlauf) listOf(true, false) else listOf(false)).map { v -> (if (v) t.monat.adding(-1) else t.monat) to v }
+    /** Erinnerungstermine eines Termins: (Monat der Erinnerung, Monate vorher) */
+    fun termine(t: Termin): List<Pair<YM, Int>> =
+        einstellung.aktiv.filter { t.mitVorlauf || it == 0 }.map { v -> t.monat.adding(-v) to v }
 
     fun pruefen(ctx: Context, d: Daten) {
         if (!darf(ctx)) return
         kanalAnlegen(ctx)
+        laden(ctx)
+        val e = einstellung
         val prefs = ctx.getSharedPreferences("erinnerungen", Context.MODE_PRIVATE)
         val gesendet = (prefs.getStringSet("gesendet", emptySet()) ?: emptySet()).toMutableSet()
         val heute = LocalDate.now()
-        val vorNeun = LocalTime.now().isBefore(LocalTime.of(9, 0))
+        val vorZeit = LocalTime.now().isBefore(LocalTime.of(e.stunde, e.minute))
         var neu = false
 
         for (t in d.termine(null)) {
-            for ((monat, vorwarnung) in termine(t)) {
-                val tag = LocalDate.of(monat.year, monat.month, 1)
+            for ((monat, vor) in termine(t)) {
+                val vorwarnung = vor > 0
+                val tag = LocalDate.of(monat.year, monat.month, e.tag)
                 if (heute.isBefore(tag)) continue
-                if (tag == heute && vorNeun) continue
+                if (tag == heute && vorZeit) continue
                 if (ChronoUnit.DAYS.between(tag, heute) > 6) continue          // ältere nicht nachholen
-                val schluessel = "${t.id}-${monat.year}-${monat.month}-$vorwarnung"
+                val schluessel = "${t.id}-${monat.year}-${monat.month}-v$vor"
                 if (schluessel in gesendet) continue
 
                 val titel = when (t.art) {
-                    Art.KALMAT -> if (vorwarnung) "Kal.-Mat abgeben (${t.lagerort})" else "Kal.-Mat jetzt fällig (${t.lagerort})"
-                    Art.FEUER -> if (vorwarnung) "Feuerlöscher nächsten Monat prüfen (${t.lagerort})" else "Feuerlöscher jetzt prüfen (${t.lagerort})"
-                    Art.FRIST -> if (vorwarnung) "Nächsten Monat fällig: ${t.titel}" else "Jetzt fällig: ${t.titel}"
-                    Art.PRUEFUNG -> "${t.detail.ifEmpty { "Prüfung" }} ${if (vorwarnung) "nächsten Monat" else "jetzt"} fällig (${t.lagerort})"
+                    Art.KALMAT -> if (vorwarnung) "Kal.-Mat ${wannText(vor)} fällig – abgeben (${t.lagerort})" else "Kal.-Mat jetzt fällig (${t.lagerort})"
+                    Art.FEUER -> "Feuerlöscher ${wannText(vor)} prüfen (${t.lagerort})"
+                    Art.FRIST -> "${wannText(vor).replaceFirstChar { it.uppercase() }} fällig: ${t.titel}"
+                    Art.PRUEFUNG -> "${t.detail.ifEmpty { "Prüfung" }} ${wannText(vor)} fällig (${t.lagerort})"
                 }
                 val text = listOf(t.titel, "Prüfung ${t.monat.short}", t.detail).filter { it.isNotEmpty() }.distinct().joinToString(" · ")
                 senden(ctx, schluessel.hashCode(), titel, text)
@@ -123,10 +154,11 @@ object Erinnerungen {
     fun beschreibung(t: Termin?): String {
         if (t == null) return "Ohne nächstes Prüfdatum gibt es keine Erinnerung."
         val heute = LocalDate.now()
-        val kommende = termine(t).map { (m, v) -> LocalDate.of(m.year, m.month, 1) to v }.filter { !it.first.isBefore(heute) }
+        val e = einstellung
+        val kommende = termine(t).map { (m, v) -> LocalDate.of(m.year, m.month, e.tag) to v }.filter { !it.first.isBefore(heute) }
         if (kommende.isEmpty()) return "Bereits fällig/überfällig – keine weitere Erinnerung geplant."
         return "Erinnerung: " + kommende.joinToString(" und ") { (tag, v) ->
-            "%02d.%02d.%02d 9:00".format(tag.dayOfMonth, tag.monthValue, tag.year % 100) + if (v) " (1 Monat vorher)" else " (Fälligkeitsmonat)"
+            "%02d.%02d.%02d ${e.uhrzeit}".format(tag.dayOfMonth, tag.monthValue, tag.year % 100) + if (v > 0) " ($v Mon. vorher)" else " (Fälligkeitsmonat)"
         }
     }
 }

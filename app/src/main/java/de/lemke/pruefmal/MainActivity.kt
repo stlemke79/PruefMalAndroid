@@ -356,6 +356,7 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
     var syncOffen by remember { mutableStateOf(false) }
     var backupOffen by remember { mutableStateOf(false) }
     var kalenderOffen by remember { mutableStateOf(false) }
+    var erinnerungOffen by remember { mutableStateOf(false) }
     var fzExport by remember { mutableStateOf(false) }
     var exportMenue by remember { mutableStateOf(false) }
     var ortLoeschen by remember { mutableStateOf<String?>(null) }
@@ -429,7 +430,8 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
             Zeile("Fahrzeuge exportieren", trenner = false) { fzExport = true }
         }
         Gruppe("Erinnerungen") {
-            Zeile("Mitteilungen", if (Erinnerungen.darf(ctx)) "Vormonat + Fälligkeitsmonat, 9:00" else "aus – erlauben") {
+            Zeile("Wann erinnern", Erinnerungen.einstellung.zusammenfassung) { erinnerungOffen = true }
+            Zeile("Mitteilungen", if (Erinnerungen.darf(ctx)) "erlaubt" else "aus – erlauben") {
                 val i = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
                 try { ctx.startActivity(i) } catch (_: Exception) {}
@@ -463,6 +465,7 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
 
     if (syncOffen) SyncDialog { syncOffen = false }
     if (backupOffen) BackupDialog { backupOffen = false }
+    if (erinnerungOffen) ErinnerungDialog { erinnerungOffen = false }
     if (kalenderOffen) KalenderDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { kalenderOffen = false }
     if (fzExport) FahrzeugExportDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { tab, pdf ->
         fzExport = false
