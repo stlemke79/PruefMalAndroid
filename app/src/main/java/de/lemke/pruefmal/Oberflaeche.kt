@@ -25,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -537,13 +538,17 @@ fun Zaehler(ueber: Int, bald: Int, ok: Int, filter: Status?, onFilter: (Status?)
             .forEach { (n, t, s) ->
                 val an = filter == s
                 val f = punktFarbe(s)
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface)
-                        .border(2.dp, if (an) f else Color.Transparent, RoundedCornerShape(16.dp))
-                        .clickable { onFilter(if (an) null else s) }.padding(12.dp)
+                val alpha by androidx.compose.animation.core.animateFloatAsState(if (filter == null || an) 1f else 0.55f, label = "zaehler")
+                Box(
+                    Modifier.weight(1f).graphicsLayer { this.alpha = alpha }.clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .clickable { onFilter(if (an) null else s) }
                 ) {
-                    Text("$n", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = f)
-                    Text(t, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp)) {
+                        Text("$n", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = f)
+                        Text(t, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (an) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(28.dp, 3.dp).clip(RoundedCornerShape(50)).background(f))
                 }
             }
     }
