@@ -190,7 +190,10 @@ fun FahrzeugAbgabeDialog(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
 // MARK: Reiter „Standorte“
 
 @Composable
-fun StandorteAnsicht(ort: String, mitAuswahl: Boolean = true, kopf: (@Composable () -> Unit)? = null, onFahrzeug: (Fahrzeug) -> Unit) {
+fun StandorteAnsicht(
+    ort: String, mitAuswahl: Boolean = true, kopf: (@Composable () -> Unit)? = null,
+    karteZeigen: Boolean = true, antippen: ((Fahrzeug) -> Unit)? = null, onFahrzeug: (Fahrzeug) -> Unit
+) {
     val ctx = LocalContext.current
     val store = remember { Store.get(ctx) }
     val ui = remember { ctx.getSharedPreferences("ui", Context.MODE_PRIVATE) }
@@ -246,7 +249,8 @@ fun StandorteAnsicht(ort: String, mitAuswahl: Boolean = true, kopf: (@Composable
                 }
             }
             item {
-                if (pins.isEmpty()) {
+                if (!karteZeigen) Spacer(Modifier.height(0.dp))
+                else if (pins.isEmpty()) {
                     LeerHinweis(Icons.Filled.Map, "Kein Fahrzeug unterwegs",
                         "Alle Fahrzeuge stehen am Lagerort. Beim „Abgegeben“ einer Frist wird der Standort hier eingetragen.")
                 } else {
@@ -260,7 +264,10 @@ fun StandorteAnsicht(ort: String, mitAuswahl: Boolean = true, kopf: (@Composable
                 val farbe = if (s.amLagerort) MaterialTheme.colorScheme.primary else P.farben.stahlblau
                 val ortText = if (s.amLagerort) "am Lagerort ${f.lagerort}" else s.ort
                 val icon = when { s.amLagerort -> Icons.Filled.Home; s.hatKoordinaten -> Icons.Filled.Place; else -> Icons.Filled.LocationOff }
-                Karte(Modifier.clickable { if (s.hatKoordinaten && !s.amLagerort) fokus = f.id + "|" + System.nanoTime() }) {
+                Karte(Modifier.clickable {
+                    if (antippen != null) antippen(f)
+                    else if (s.hatKoordinaten && !s.amLagerort) fokus = f.id + "|" + System.nanoTime()
+                }) {
                     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(icon, null, tint = farbe, modifier = Modifier.size(26.dp))
                         Spacer(Modifier.width(10.dp))
@@ -322,7 +329,7 @@ fun StandorteAnsicht(ort: String, mitAuswahl: Boolean = true, kopf: (@Composable
 
 /** OpenStreetMap-Karte mit einem Pin pro Fahrzeug; fokus = „fahrzeugId|zeit“ */
 @Composable
-private fun StandortKarte(pins: List<Fahrzeug>, fokus: String?, modifier: Modifier) {
+fun StandortKarte(pins: List<Fahrzeug>, fokus: String?, modifier: Modifier) {
     val ctx = LocalContext.current
     remember {
         Configuration.getInstance().load(ctx, ctx.getSharedPreferences("osmdroid", Context.MODE_PRIVATE))

@@ -188,6 +188,8 @@ class Aktionen(private val store: Store) {
     var fotoGross by mutableStateOf<Bitmap?>(null)
     var toast by mutableStateOf<String?>(null)
     var stundenFahrzeug by mutableStateOf<Fahrzeug?>(null)
+    /** Tablet-Standorte: „fahrzeugId|zeit“ für die große Karte */
+    var kartenFokus by mutableStateOf<String?>(null)
     /** geöffnetes Fahrzeug (Detailseite) */
     var fahrzeugOffen by mutableStateOf<String?>(null)
 

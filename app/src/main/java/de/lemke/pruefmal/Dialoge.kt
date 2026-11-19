@@ -399,6 +399,53 @@ fun GeraetEditor(start: Geraet, neu: Boolean, onFertig: () -> Unit) {
         { store.loeschen(start); loeschenFrage = false; onFertig() }, { loeschenFrage = false })
 }
 
+// MARK: Foto-Abschnitt (Feuerlöscher)
+
+@Composable
+fun FotoAbschnitt(id: String) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    var fotoDa by remember { mutableStateOf(Fotos.datei(ctx, id).exists()) }
+    var version by remember { mutableIntStateOf(0) }
+    var vorschau by remember { mutableStateOf<Bitmap?>(null) }
+    var gross by remember { mutableStateOf(false) }
+    LaunchedEffect(fotoDa, version) {
+        vorschau = if (fotoDa) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Fotos.laden(ctx, id, 900) } else null
+    }
+    fun uebernehmen(uri: Uri) {
+        thread {
+            val ok = Fotos.speichern(ctx, id, uri)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (ok) { fotoDa = true; version++; store.fotoGeaendert() }
+            }
+        }
+    }
+    val galerie = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(::uebernehmen) }
+    var kameraUri by remember { mutableStateOf<Uri?>(null) }
+    val kamera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) kameraUri?.let(::uebernehmen) }
+
+    Abschnitt("Foto")
+    vorschau?.let { b ->
+        Image(b.asImageBitmap(), "Foto", contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(12.dp)).clickable { gross = true })
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+        OutlinedButton(onClick = { galerie.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+            Icon(Icons.Filled.PhotoLibrary, null); Text(" Galerie")
+        }
+        OutlinedButton(onClick = {
+            val ordner = File(ctx.cacheDir, "kamera").apply { mkdirs() }
+            val u = FileProvider.getUriForFile(ctx, ctx.packageName + ".dateien", File(ordner, "$id.jpg"))
+            kameraUri = u
+            kamera.launch(u)
+        }) { Icon(Icons.Filled.PhotoCamera, null); Text(" Kamera") }
+        if (fotoDa) TextButton(onClick = { Fotos.loeschen(ctx, id); fotoDa = false; store.fotoGeaendert() }) {
+            Text("Entfernen", color = P.farben.ziegelrot)
+        }
+    }
+    if (gross) vorschau?.let { FotoVollbild(Fotos.laden(ctx, id) ?: it) { gross = false } }
+}
+
 // MARK: Feuerlöscher bearbeiten
 
 @Composable
@@ -407,7 +454,10 @@ fun FeuerEditor(start: Feuerloescher, neu: Boolean, onFertig: () -> Unit) {
     val store = remember { Store.get(ctx) }
     var f by remember { mutableStateOf(start) }
     var loeschenFrage by remember { mutableStateOf(false) }
-    EditorRahmen(if (neu) "Neuer Feuerlöscher" else "Feuerlöscher", onAbbrechen = onFertig, onSichern = { store.feuerSpeichern(f); onFertig() }) {
+    EditorRahmen(if (neu) "Neuer Feuerlöscher" else "Feuerlöscher", onAbbrechen = {
+        if (neu) { Fotos.loeschen(ctx, start.id); store.fotoGeaendert() }
+        onFertig()
+    }, onSichern = { store.feuerSpeichern(f); onFertig() }) {
         Abschnitt("Feuerlöscher")
         Feld("Bezeichnung (z. B. PG 6)", f.bezeichnung, { f = f.copy(bezeichnung = it) })
         Feld("Standort", f.standort, { f = f.copy(standort = it) })
@@ -422,6 +472,7 @@ fun FeuerEditor(start: Feuerloescher, neu: Boolean, onFertig: () -> Unit) {
             Erinnerungen.beschreibung(Daten(feuerloescher = listOf(f.copy(abgegebenAm = null))).termine(null).firstOrNull()),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)
         )
+        FotoAbschnitt(start.id)
         Abschnitt("Bemerkungen")
         Feld("Bemerkungen", f.bemerkung, { f = f.copy(bemerkung = it) }, mehrzeilig = true)
         if (!neu) TextButton(onClick = { loeschenFrage = true }, modifier = Modifier.padding(vertical = 16.dp)) {

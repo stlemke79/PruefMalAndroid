@@ -303,12 +303,14 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
             }
         }
         val offen = a.fahrzeugOffen
-        Box(if (offen != null) Modifier.width(440.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
+        val karteRechts = seite == "standorte" && offen == null
+        Box(if (offen != null || karteRechts) Modifier.width(440.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
             when (seite) {
                 "kalmat" -> BestandSeite(ort, onOrt, Bereich.KALMAT)
                 "fahrzeuge" -> BestandSeite(ort, onOrt, Bereich.FAHRZEUGE)
                 "feuer" -> BestandSeite(ort, onOrt, Bereich.FEUER)
-                "standorte" -> StandorteAnsicht(ort, mitAuswahl = false, kopf = { GrosserTitel("Standorte") }) { fz -> a.fahrzeugOffen = fz.id }
+                "standorte" -> StandorteAnsicht(ort, mitAuswahl = false, kopf = { GrosserTitel("Standorte") }, karteZeigen = false,
+                    antippen = { fz -> a.fahrzeugOffen = null; a.kartenFokus = fz.id + "|" + System.nanoTime() }) { fz -> a.fahrzeugOffen = fz.id }
                 "einstellungen" -> einstellungen()
                 else -> UebersichtSeite(ort, onOrt)
             }
@@ -316,6 +318,13 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
         if (offen != null) {
             Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface)) {
                 FahrzeugSeite(offen) { a.fahrzeugOffen = null }
+            }
+        } else if (karteRechts) {
+            val pins = d.fahrzeuge.filter { (o == null || it.lagerort == o) && !it.standort.amLagerort && it.standort.hatKoordinaten }
+            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center) {
+                if (pins.isEmpty()) Text("Kein Fahrzeug unterwegs – alle stehen am Lagerort.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else StandortKarte(pins, a.kartenFokus, Modifier.fillMaxSize())
             }
         }
     }
