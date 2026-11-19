@@ -147,6 +147,12 @@ fun App() {
             // MARK: Dialoge (einmal an der Wurzel)
             a.geraetEdit?.let { e -> key(e.first.id) { GeraetEditor(e.first, e.second) { a.geraetEdit = null } } }
             a.feuerEdit?.let { e -> key(e.first.id) { FeuerEditor(e.first, e.second) { a.feuerEdit = null } } }
+            a.pruefungEdit?.let { e -> key(e.first.id) { PruefungEditor(e.first, e.second) { a.pruefungEdit = null } } }
+            a.pruefungAbgabe?.let { p -> AbgabeDialog({ o -> a.pruefungAbgabeSichern(p, o); a.pruefungAbgabe = null }, { a.pruefungAbgabe = null }) }
+            a.loeschenPruefung?.let { p ->
+                BestaetigenDialog("Prüfung löschen?", "„${p.titel}“ wird endgültig gelöscht.", "Löschen",
+                    { store.pruefungLoeschen(p); a.loeschenPruefung = null }, { a.loeschenPruefung = null })
+            }
             a.fahrzeugEdit?.let { v -> key(v.id) { FahrzeugEditor(v) { a.fahrzeugEdit = null } } }
             a.fristEdit?.let { e ->
                 val v = d.fahrzeuge.firstOrNull { it.id == e.first.id } ?: e.first
@@ -175,7 +181,7 @@ fun App() {
             }
             a.loeschenFeuer?.let { f ->
                 BestaetigenDialog("Feuerlöscher löschen?", "„${f.titel}“ wird endgültig gelöscht.", "Löschen",
-                    { store.feuerLoeschen(f); a.loeschenFeuer = null }, { a.loeschenFeuer = null })
+                    { store.feuerLoeschen(f); Fotos.loeschen(ctx, f.id); store.fotoGeaendert(); a.loeschenFeuer = null }, { a.loeschenFeuer = null })
             }
             a.loeschenFahrzeug?.let { v ->
                 BestaetigenDialog("Fahrzeug löschen?", "„${v.anzeigeName}“ mit allen Fristen wird gelöscht.", "Löschen",
@@ -260,6 +266,7 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
     val seiten = listOf(
         Triple("uebersicht", "Übersicht", Icons.Filled.CheckBox), Triple("kalmat", "Kal-Mat", Icons.Filled.Speed),
         Triple("fahrzeuge", "Fahrzeuge", Icons.Filled.LocalShipping), Triple("feuer", "Feuerlöscher", Icons.Filled.LocalFireDepartment),
+        Triple("pruefungen", "Sonstige Prüfungen", Icons.Filled.Checklist),
         Triple("standorte", "Standorte", Icons.Filled.Place), Triple("einstellungen", "Einstellungen", Icons.Filled.Tune)
     )
     fun badge(s: String) = when (s) {
@@ -267,6 +274,7 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
         "kalmat" -> d.geraete.count { (o == null || it.lagerort == o) && it.istFaellig }
         "fahrzeuge" -> d.fahrzeuge.filter { o == null || it.lagerort == o }.sumOf { it.faelligAnzahl }
         "feuer" -> d.feuerloescher.count { (o == null || it.lagerort == o) && it.istFaellig }
+        "pruefungen" -> d.pruefungen.count { (o == null || it.lagerort == o) && it.istFaellig }
         else -> 0
     }
     Row(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -309,6 +317,7 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
                 "kalmat" -> BestandSeite(ort, onOrt, Bereich.KALMAT)
                 "fahrzeuge" -> BestandSeite(ort, onOrt, Bereich.FAHRZEUGE)
                 "feuer" -> BestandSeite(ort, onOrt, Bereich.FEUER)
+                "pruefungen" -> BestandSeite(ort, onOrt, Bereich.PRUEFUNGEN)
                 "standorte" -> StandorteAnsicht(ort, mitAuswahl = false, kopf = { GrosserTitel("Standorte") }, karteZeigen = false,
                     antippen = { fz -> a.fahrzeugOffen = null; a.kartenFokus = fz.id + "|" + System.nanoTime() }) { fz -> a.fahrzeugOffen = fz.id }
                 "einstellungen" -> einstellungen()
@@ -403,6 +412,8 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
                     P("Kal-Mat als CSV") { teilen(Export.kalmat(ortName, d.geraete.filter { imOrt(it.lagerort) }), false) }
                     P("Feuerlöscher als PDF") { teilen(Export.feuer(ortName, d.feuerloescher.filter { imOrt(it.lagerort) }), true) }
                     P("Feuerlöscher als CSV") { teilen(Export.feuer(ortName, d.feuerloescher.filter { imOrt(it.lagerort) }), false) }
+                    P("Sonstige Prüfungen als PDF") { teilen(Export.pruefungen(ortName, d.pruefungen.filter { imOrt(it.lagerort) }), true) }
+                    P("Sonstige Prüfungen als CSV") { teilen(Export.pruefungen(ortName, d.pruefungen.filter { imOrt(it.lagerort) }), false) }
                     P("Prüfplan als PDF") { teilen(Export.plan("$ortName - Prüfplan", d.termine(ort.ifEmpty { null })), true) }
                     P("Standorte als PDF") { teilen(Export.standorte(ortName, d.fahrzeuge.filter { imOrt(it.lagerort) }), true) }
                     P("Termine als .ics (Outlook)") {

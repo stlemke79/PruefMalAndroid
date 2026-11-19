@@ -68,6 +68,25 @@ object Export {
         )
     }
 
+    fun pruefungen(ort: String, liste: List<Pruefung>): ExportTabelle {
+        val s = liste.sortedBy { it.naechstePruefung?.index ?: Int.MAX_VALUE }
+        return ExportTabelle(
+            titel = "$ort - Sonstige Prüfungen",
+            dateiname = "${ort.replace(" ", "_")}_Pruefungen",
+            spalten = listOf("Material", "Art der Prüfung", "gültig", "letzte Prüfung", "nächste Prüfung", "Bemerkungen"),
+            breiten = listOf(190f, 160f, 80f, 80f, 80f, 196f),
+            zeilen = s.map { p ->
+                val bem = listOfNotNull(
+                    p.eingesteuertAm?.let { "eingesteuert " + fmtDatum(it) },
+                    p.abgegebenAm?.let { fmtDatum(it) + " abgegeben" + if (p.abgabeOrt.isEmpty()) "" else " (${p.abgabeOrt})" },
+                    p.bemerkung.takeIf { it.isNotEmpty() }
+                ).joinToString(" – ")
+                listOf(p.bezeichnung, p.art, "${p.intervall} Mon.", p.letztePruefung?.short ?: "", p.naechstePruefung?.short ?: "", bem)
+            },
+            status = s.map { it.status }
+        )
+    }
+
     fun fahrzeug(fz: Fahrzeug): ExportTabelle {
         val aktive = fz.fristen.filter { it.aktiv }
         val zusatz = if (fz.kennzeichen.isEmpty()) "" else " (${fz.kennzeichen})"

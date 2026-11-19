@@ -90,6 +90,7 @@ object Erinnerungen {
                     Art.KALMAT -> if (vorwarnung) "Kal.-Mat abgeben (${t.lagerort})" else "Kal.-Mat jetzt fällig (${t.lagerort})"
                     Art.FEUER -> if (vorwarnung) "Feuerlöscher nächsten Monat prüfen (${t.lagerort})" else "Feuerlöscher jetzt prüfen (${t.lagerort})"
                     Art.FRIST -> if (vorwarnung) "Nächsten Monat fällig: ${t.titel}" else "Jetzt fällig: ${t.titel}"
+                    Art.PRUEFUNG -> "${t.detail.ifEmpty { "Prüfung" }} ${if (vorwarnung) "nächsten Monat" else "jetzt"} fällig (${t.lagerort})"
                 }
                 val text = listOf(t.titel, "Prüfung ${t.monat.short}", t.detail).filter { it.isNotEmpty() }.distinct().joinToString(" · ")
                 senden(ctx, schluessel.hashCode(), titel, text)

@@ -672,3 +672,72 @@ fun OrtWahl(orte: List<String>, gewaehlt: String, neuName: String, onWahl: (Stri
 }
 
 const val NEUER_ORT = "\u0000neu"
+
+// MARK: Sonstige Prüfung anlegen / bearbeiten
+
+private val PRUEF_VORLAGEN = listOf("Elektroprüfung (DGUV V3)", "Sichtprüfung", "Leiterprüfung", "Druckprüfung", "Funktionsprüfung", "Kalibrierung")
+
+@Composable
+fun PruefungEditor(start: Pruefung, neu: Boolean, onFertig: () -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    var p by remember { mutableStateOf(start) }
+    var loeschenFrage by remember { mutableStateOf(false) }
+    var ortMenue by remember { mutableStateOf(false) }
+    var artMenue by remember { mutableStateOf(false) }
+    val vorschlaege = remember { store.pruefArten.let { e -> e + PRUEF_VORLAGEN.filter { it !in e } } }
+    EditorRahmen(
+        if (neu) "Neue Prüfung" else "Prüfung", sichernAktiv = p.bezeichnung.isNotBlank(),
+        onAbbrechen = {
+            if (neu) { Fotos.loeschen(ctx, start.id); store.fotoGeaendert() }
+            onFertig()
+        },
+        onSichern = { store.pruefungSpeichern(p.copy(bezeichnung = p.bezeichnung.trim(), art = p.art.trim())); onFertig() }
+    ) {
+        Abschnitt("Lagerort")
+        Box {
+            OutlinedButton(onClick = { ortMenue = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(p.lagerort, modifier = Modifier.weight(1f)); Icon(Icons.Filled.ArrowDropDown, null)
+            }
+            DropdownMenu(ortMenue, { ortMenue = false }) {
+                store.daten.lagerorte.forEach { o -> DropdownMenuItem(text = { Text(o) }, onClick = { p = p.copy(lagerort = o); ortMenue = false }) }
+            }
+        }
+        Abschnitt("Was wird geprüft?")
+        Feld("Material, z. B. Kabeltrommel 50 m", p.bezeichnung, { p = p.copy(bezeichnung = it) })
+        Box {
+            OutlinedTextField(p.art, { p = p.copy(art = it) }, label = { Text("Art der Prüfung") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                trailingIcon = { IconButton(onClick = { artMenue = true }) { Icon(Icons.Filled.ArrowDropDown, "Prüfart auswählen") } })
+            DropdownMenu(artMenue, { artMenue = false }) {
+                vorschlaege.forEach { v -> DropdownMenuItem(text = { Text(v) }, onClick = { p = p.copy(art = v); artMenue = false }) }
+            }
+        }
+        Abschnitt("Zeitraum")
+        MonatFeld("Letzte Prüfung", p.letztePruefung) { v -> p = p.copy(letztePruefung = v, naechstePruefung = v?.adding(p.intervall) ?: p.naechstePruefung) }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+            Text("Gültig", modifier = Modifier.weight(1f))
+            IconButton(onClick = { if (p.intervall > 1) { val iv = p.intervall - 1; p = p.copy(intervall = iv, naechstePruefung = p.letztePruefung?.adding(iv) ?: p.naechstePruefung) } }) {
+                Icon(Icons.Filled.Remove, "weniger")
+            }
+            Text("${p.intervall} Monat${if (p.intervall == 1) "" else "e"}", fontWeight = FontWeight.SemiBold)
+            IconButton(onClick = { if (p.intervall < 120) { val iv = p.intervall + 1; p = p.copy(intervall = iv, naechstePruefung = p.letztePruefung?.adding(iv) ?: p.naechstePruefung) } }) {
+                Icon(Icons.Filled.Add, "mehr")
+            }
+        }
+        MonatFeld("Nächste Prüfung", p.naechstePruefung) { p = p.copy(naechstePruefung = it) }
+        TextButton(onClick = {
+            p = p.copy(letztePruefung = YM.now(), naechstePruefung = YM.now().adding(p.intervall), eingesteuertAm = null, abgegebenAm = null, abgabeOrt = "")
+        }) { Icon(Icons.Filled.CheckCircle, null); Text(" Prüfung erledigt (diesen Monat)") }
+        Text("„Nächste Prüfung“ wird aus letzter Prüfung + Gültigkeit berechnet. Erinnerung am 1. des Vormonats und des Fälligkeitsmonats um 9:00.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp))
+        FotoAbschnitt(start.id)
+        Abschnitt("Bemerkungen")
+        Feld("Bemerkungen", p.bemerkung, { p = p.copy(bemerkung = it) }, mehrzeilig = true)
+        if (!neu) TextButton(onClick = { loeschenFrage = true }, modifier = Modifier.padding(vertical = 16.dp)) {
+            Icon(Icons.Filled.Delete, null, tint = P.farben.ziegelrot); Text(" Prüfung löschen", color = P.farben.ziegelrot)
+        }
+    }
+    if (loeschenFrage) BestaetigenDialog("Prüfung löschen?", "„${p.titel}“ wird endgültig gelöscht.", "Löschen",
+        { store.pruefungLoeschen(start); loeschenFrage = false; onFertig() }, { loeschenFrage = false })
+}

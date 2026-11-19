@@ -40,7 +40,7 @@ import java.util.Locale
 // Einheitliche Einträge
 // ---------------------------------------------------------------------------------------------
 
-enum class EintragArt { KALMAT, FEUER, FRIST, FAHRZEUG }
+enum class EintragArt { KALMAT, FEUER, FRIST, FAHRZEUG, PRUEFUNG }
 
 data class Marke(val abgegeben: Boolean, val datum: Long)
 
@@ -56,6 +56,7 @@ data class Eintrag(
     val feuer: Feuerloescher? = null,
     val fahrzeug: Fahrzeug? = null,
     val frist: Frist? = null,
+    val pruefung: Pruefung? = null,
     /** Betriebsstunden statt Monat */
     val stunden: String? = null,
     val rest: String? = null,
@@ -79,6 +80,11 @@ fun eintragVon(f: Feuerloescher, mitOrt: Boolean = true): Eintrag =
     Eintrag("f-${f.id}", EintragArt.FEUER, f.titel,
         listOf(f.standort, if (f.nummer.isEmpty()) "" else "Nr ${f.nummer}", if (mitOrt) f.lagerort else "").filter { it.isNotEmpty() }.joinToString(" · "),
         f.naechstePruefung, f.status, marke(f.abgegebenAm, f.eingesteuertAm), feuer = f)
+
+fun eintragVon(p: Pruefung, mitOrt: Boolean = true): Eintrag =
+    Eintrag("p-${p.id}", EintragArt.PRUEFUNG, p.titel,
+        listOf(p.art, if (mitOrt) p.lagerort else "").filter { it.isNotEmpty() }.joinToString(" · "),
+        p.naechstePruefung, p.status, marke(p.abgegebenAm, p.eingesteuertAm), pruefung = p)
 
 fun eintragVon(v: Fahrzeug, fr: Frist, imFahrzeug: Boolean): Eintrag =
     Eintrag("v-${v.id}-${fr.id}", EintragArt.FRIST,
@@ -110,13 +116,14 @@ fun Daten.uebersicht(ort: String?): List<Eintrag> {
     val mitOrt = ort == null
     geraete.filter { (ort == null || it.lagerort == ort) && it.abgegebenAm == null && it.naechstePruefung != null }.forEach { l += eintragVon(it, mitOrt) }
     feuerloescher.filter { (ort == null || it.lagerort == ort) && it.abgegebenAm == null && it.naechstePruefung != null }.forEach { l += eintragVon(it, mitOrt) }
+    pruefungen.filter { (ort == null || it.lagerort == ort) && it.abgegebenAm == null && it.naechstePruefung != null }.forEach { l += eintragVon(it, mitOrt) }
     fahrzeuge.filter { ort == null || it.lagerort == ort }.forEach { v ->
         v.fristen.filter { it.aktiv && it.abgegebenAm == null && v.sortIndex(it) != Int.MAX_VALUE }.forEach { l += eintragVon(v, it, false) }
     }
     return l.sortedWith(compareBy({ it.sortierung }, { it.titel }))
 }
 
-enum class Bereich(val titel: String) { KALMAT("Kal-Mat"), FAHRZEUGE("Fahrzeuge"), FEUER("Feuerlöscher") }
+enum class Bereich(val titel: String) { KALMAT("Kal-Mat"), FAHRZEUGE("Fahrzeuge"), FEUER("Feuerlöscher"), PRUEFUNGEN("Sonstige") }
 
 enum class KalSortierung(val titel: String) { FAELLIGKEIT("Nach Fälligkeit"), MATNR("Nach MatNr"), SERIAL("Nach SerialNr."), EQUIP("Nach Equipment-Nr") }
 
@@ -137,6 +144,8 @@ fun Daten.bestand(b: Bereich, ort: String, suche: String, sort: KalSortierung = 
             s.map { eintragVon(it, mitOrt) }
         }
         Bereich.FEUER -> feuerloescher.filter { (ort.isEmpty() || it.lagerort == ort) && passt(listOf(it.bezeichnung, it.standort, it.nummer, it.bemerkung)) }
+            .map { eintragVon(it, mitOrt) }.sortedWith(nachMonat)
+        Bereich.PRUEFUNGEN -> pruefungen.filter { (ort.isEmpty() || it.lagerort == ort) && passt(listOf(it.bezeichnung, it.art, it.bemerkung)) }
             .map { eintragVon(it, mitOrt) }.sortedWith(nachMonat)
         Bereich.FAHRZEUGE -> fahrzeuge.filter { (ort.isEmpty() || it.lagerort == ort) && passt(listOf(it.name, it.kennzeichen, it.bemerkung)) }
             .map { eintragVon(it, mitOrt) }.sortedWith(nachMonat)
@@ -175,6 +184,9 @@ fun relativText(m: YM?): String {
 class Aktionen(private val store: Store) {
     var geraetEdit by mutableStateOf<Pair<Geraet, Boolean>?>(null)
     var feuerEdit by mutableStateOf<Pair<Feuerloescher, Boolean>?>(null)
+    var pruefungEdit by mutableStateOf<Pair<Pruefung, Boolean>?>(null)
+    var pruefungAbgabe by mutableStateOf<Pruefung?>(null)
+    var loeschenPruefung by mutableStateOf<Pruefung?>(null)
     var fahrzeugEdit by mutableStateOf<Fahrzeug?>(null)
     var fristEdit by mutableStateOf<Pair<Fahrzeug, Frist>?>(null)
     var fristAbgabe by mutableStateOf<Pair<Fahrzeug, Frist>?>(null)
@@ -209,15 +221,16 @@ class Aktionen(private val store: Store) {
     fun neuesGeraet(ort: String) { geraetEdit = Geraet(lagerort = ortOder(ort)) to true }
     fun neuerFeuerloescher(ort: String) { feuerEdit = Feuerloescher(lagerort = ortOder(ort)) to true }
     fun fahrzeugAnlegen(ort: String) { neuesFahrzeugOrt = ortOder(ort) }
+    fun neuePruefung(ort: String) { pruefungEdit = Pruefung(lagerort = ortOder(ort)) to true }
 
     fun label1(e: Eintrag) = when (e.art) {
         EintragArt.KALMAT -> if (e.geraet?.abgegebenAm != null) "Zurück" else "Abgegeben"
-        EintragArt.FEUER -> "Geprüft"
+        EintragArt.FEUER, EintragArt.PRUEFUNG -> "Geprüft"
         else -> "Eingesteuert"
     }
 
     fun label2(e: Eintrag) = when (e.art) {
-        EintragArt.KALMAT, EintragArt.FEUER -> "Prüfdatum"
+        EintragArt.KALMAT, EintragArt.FEUER, EintragArt.PRUEFUNG -> "Prüfdatum"
         else -> "Abgegeben"
     }
 
@@ -226,6 +239,7 @@ class Aktionen(private val store: Store) {
         when (e.art) {
             EintragArt.KALMAT -> e.geraet?.let { geraetEdit = it to false }
             EintragArt.FEUER -> e.feuer?.let { feuerEdit = it to false }
+            EintragArt.PRUEFUNG -> e.pruefung?.let { pruefungEdit = it to false }
             else -> e.fahrzeug?.let { fahrzeugOffen = it.id }
         }
     }
@@ -234,6 +248,7 @@ class Aktionen(private val store: Store) {
         when (e.art) {
             EintragArt.KALMAT -> e.geraet?.let { g -> if (g.abgegebenAm != null) zurueck(g) else kalAbgabe = g }
             EintragArt.FEUER -> e.feuer?.let { geprueft(it) }
+            EintragArt.PRUEFUNG -> e.pruefung?.let { pruefungGeprueft(it) }
             EintragArt.FRIST -> { val v = e.fahrzeug; val fr = e.frist; if (v != null && fr != null) einsteuern(v, fr) }
             EintragArt.FAHRZEUG -> e.fahrzeug?.let { v -> dringendste(v)?.let { einsteuern(v, it) } }
         }
@@ -243,6 +258,7 @@ class Aktionen(private val store: Store) {
         when (e.art) {
             EintragArt.KALMAT -> e.geraet?.let { geraetEdit = it to false }
             EintragArt.FEUER -> e.feuer?.let { feuerEdit = it to false }
+            EintragArt.PRUEFUNG -> e.pruefung?.let { pruefungEdit = it to false }
             EintragArt.FRIST -> { val v = e.fahrzeug; val fr = e.frist; if (v != null && fr != null) abgeben(v, fr) }
             EintragArt.FAHRZEUG -> e.fahrzeug?.let { v ->
                 val fr = v.fristen.filter { it.aktiv && it.abgegebenAm == null && v.sortIndex(it) != Int.MAX_VALUE }.minByOrNull { v.sortIndex(it) } ?: dringendste(v)
@@ -299,6 +315,38 @@ class Aktionen(private val store: Store) {
     fun feuerAbgabeSichern(f: Feuerloescher, ort: String) {
         feuerAendern(f, f.copy(abgegebenAm = System.currentTimeMillis(), abgabeOrt = ort))
         meldung("Abgegeben: ${f.titel}")
+    }
+
+    private fun pruefungAendern(alt: Pruefung, neu: Pruefung) {
+        store.pruefungSpeichern(neu)
+        if ((alt.eingesteuertAm != null || alt.abgegebenAm != null) && neu.eingesteuertAm == null && neu.abgegebenAm == null) {
+            spaeter { pruefungEdit = neu to false }
+        }
+    }
+
+    fun pruefungGeprueft(p: Pruefung) {
+        val n = p.copy(letztePruefung = YM.now(), naechstePruefung = YM.now().adding(p.intervall),
+            eingesteuertAm = null, abgegebenAm = null, abgabeOrt = "")
+        store.pruefungSpeichern(n)
+        meldung("Geprüft: ${p.titel} – nächste ${n.naechstePruefung?.short ?: "–"}")
+    }
+
+    fun pruefungEinsteuern(p: Pruefung) {
+        val an = p.eingesteuertAm == null
+        pruefungAendern(p, p.copy(eingesteuertAm = if (an) System.currentTimeMillis() else null))
+        meldung((if (an) "Eingesteuert: " else "Einsteuerung aufgehoben: ") + p.titel)
+    }
+
+    fun pruefungAbgeben(p: Pruefung) {
+        if (p.abgegebenAm != null) {
+            pruefungAendern(p, p.copy(abgegebenAm = null, abgabeOrt = ""))
+            meldung("Abgabe aufgehoben: ${p.titel}")
+        } else pruefungAbgabe = p
+    }
+
+    fun pruefungAbgabeSichern(p: Pruefung, ort: String) {
+        pruefungAendern(p, p.copy(abgegebenAm = System.currentTimeMillis(), abgabeOrt = ort))
+        meldung("Abgegeben: ${p.titel}")
     }
 
     private fun fristAendern(v: Fahrzeug, alt: Frist, neu: Frist) {
@@ -423,6 +471,13 @@ private fun EintragMenue(e: Eintrag, zu: () -> Unit) {
             punkt("Prüfdatum ändern") { a.feuerEdit = f to false }
             punkt("Löschen", true) { a.loeschenFeuer = f }
         }
+        EintragArt.PRUEFUNG -> e.pruefung?.let { p ->
+            punkt("Als geprüft markieren") { a.pruefungGeprueft(p) }
+            punkt(if (p.eingesteuertAm != null) "Einsteuerung aufheben" else "Eingesteuert") { a.pruefungEinsteuern(p) }
+            punkt(if (p.abgegebenAm != null) "Abgabe aufheben" else "Abgegeben …") { a.pruefungAbgeben(p) }
+            punkt("Prüfdatum ändern") { a.pruefungEdit = p to false }
+            punkt("Löschen", true) { a.loeschenPruefung = p }
+        }
         EintragArt.FRIST -> {
             val v = e.fahrzeug; val fr = e.frist
             if (v != null && fr != null) {
@@ -537,6 +592,7 @@ fun PlusMenue(ort: String) {
             DropdownMenuItem(text = { Text("Kal-Mat") }, onClick = { offen = false; a.neuesGeraet(ort) })
             DropdownMenuItem(text = { Text("Fahrzeug") }, onClick = { offen = false; a.fahrzeugAnlegen(ort) })
             DropdownMenuItem(text = { Text("Feuerlöscher") }, onClick = { offen = false; a.neuerFeuerloescher(ort) })
+            DropdownMenuItem(text = { Text("Sonstige Prüfung") }, onClick = { offen = false; a.neuePruefung(ort) })
         }
     }
 }
@@ -621,6 +677,7 @@ fun BestandSeite(ort: String, onOrt: (String) -> Unit, festerBereich: Bereich? =
                             Bereich.KALMAT -> a.neuesGeraet(ort)
                             Bereich.FEUER -> a.neuerFeuerloescher(ort)
                             Bereich.FAHRZEUGE -> a.fahrzeugAnlegen(ort)
+                            Bereich.PRUEFUNGEN -> a.neuePruefung(ort)
                         }
                     }
                 }
@@ -666,7 +723,7 @@ fun BestandSeite(ort: String, onOrt: (String) -> Unit, festerBereich: Bereich? =
             }
         }
         kartenGruppe(liste, pfeil = { it.art == EintragArt.FAHRZEUG })
-        item { Hinweis(if (bereich == Bereich.FEUER) "Prüfung alle 2 Jahre · lange drücken: Eingesteuert / Abgegeben" else "Zeile wischen oder lange drücken für mehr Aktionen") }
+        item { Hinweis(if (bereich == Bereich.FEUER || bereich == Bereich.PRUEFUNGEN) "Wischen: geprüft / Prüfdatum · lange drücken: Eingesteuert / Abgegeben" else "Zeile wischen oder lange drücken für mehr Aktionen") }
     }
 }
 
@@ -737,7 +794,7 @@ fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f)) {
                     Box(
-                        Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(RoundedCornerShape(14.dp)).background(P.farben.akzent).clickable { einMenue = true },
+                        Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(RoundedCornerShape(50)).background(P.farben.akzent).clickable { einMenue = true },
                         contentAlignment = Alignment.Center
                     ) { Text("Eingesteuert", color = P.farben.aufAkzent, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
                     DropdownMenu(einMenue, { einMenue = false }) {
@@ -748,7 +805,7 @@ fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
                     }
                 }
                 Box(
-                    Modifier.weight(1f).heightIn(min = 50.dp).clip(RoundedCornerShape(14.dp)).background(P.farben.fuellung).clickable {
+                    Modifier.weight(1f).heightIn(min = 50.dp).clip(RoundedCornerShape(50)).background(P.farben.fuellung).clickable {
                         aktive.filter { it.abgegebenAm == null }.minByOrNull { v.sortIndex(it) }?.let { a.fristAbgabe = v to it }
                     },
                     contentAlignment = Alignment.Center

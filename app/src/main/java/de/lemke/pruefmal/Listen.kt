@@ -502,7 +502,7 @@ fun PlanAnsicht(ort: String, onZiel: (Ziel) -> Unit, onKalender: () -> Unit) {
                         Row(Modifier.height(IntrinsicSize.Min).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             StatusStreifen(t.status)
                             Icon(
-                                when (t.art) { Art.KALMAT -> Icons.Filled.Build; Art.FEUER -> Icons.Filled.LocalFireDepartment; Art.FRIST -> Icons.Filled.LocalShipping },
+                                when (t.art) { Art.KALMAT -> Icons.Filled.Build; Art.FEUER -> Icons.Filled.LocalFireDepartment; Art.FRIST -> Icons.Filled.LocalShipping; Art.PRUEFUNG -> Icons.Filled.Checklist },
                                 null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 10.dp).size(20.dp)
                             )
                             Column(Modifier.weight(1f)) {

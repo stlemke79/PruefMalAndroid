@@ -205,11 +205,31 @@ data class Feuerloescher(
     companion object { const val INTERVALL = 24 }
 }
 
+/** Sonstige Prüfung: frei wählbares Material, Art der Prüfung, Gültigkeit in Monaten */
+data class Pruefung(
+    val id: String = neueId(),
+    val lagerort: String,
+    val bezeichnung: String = "",
+    val art: String = "",
+    val letztePruefung: YM? = null,
+    val naechstePruefung: YM? = null,
+    val intervall: Int = 12,
+    val bemerkung: String = "",
+    val eingesteuertAm: Long? = null,
+    val abgegebenAm: Long? = null,
+    val abgabeOrt: String = ""
+) {
+    val status: Status get() = if (abgegebenAm != null) Status.ABGEGEBEN else fristStatus(naechstePruefung, if (intervall > 1) 1 else 0)
+    val istFaellig: Boolean get() = status == Status.UEBERFAELLIG || status == Status.FAELLIG
+    val titel: String get() = bezeichnung.ifEmpty { "Prüfung" }
+}
+
 data class Daten(
     val lagerorte: List<String> = emptyList(),
     val geraete: List<Geraet> = emptyList(),
     val fahrzeuge: List<Fahrzeug> = emptyList(),
     val feuerloescher: List<Feuerloescher> = emptyList(),
+    val pruefungen: List<Pruefung> = emptyList(),
     /** Zeitpunkt der letzten Änderung (ms) – entscheidet beim Abgleich */
     val stand: Long = 0L
 )
@@ -256,6 +276,7 @@ object DatenJson {
             geraete = o.optJSONArray("geraete").liste(::geraet),
             fahrzeuge = o.optJSONArray("fahrzeuge").liste(::fahrzeug).map { it.ergaenzt() },
             feuerloescher = o.optJSONArray("feuerloescher").liste(::feuer),
+            pruefungen = o.optJSONArray("pruefungen").liste(::pruefung),
             stand = o.datum("stand") ?: 0L
         )
     }
@@ -266,8 +287,30 @@ object DatenJson {
         o.put("geraete", JSONArray().apply { d.geraete.forEach { put(geraet(it)) } })
         o.put("fahrzeuge", JSONArray().apply { d.fahrzeuge.forEach { put(fahrzeug(it)) } })
         o.put("feuerloescher", JSONArray().apply { d.feuerloescher.forEach { put(feuer(it)) } })
+        o.put("pruefungen", JSONArray().apply { d.pruefungen.forEach { put(pruefung(it)) } })
         o.setzeDatum("stand", d.stand)
         return o.toString()
+    }
+
+    private fun pruefung(o: JSONObject) = Pruefung(
+        id = o.text("id").ifEmpty { neueId() },
+        lagerort = o.text("lagerort"),
+        bezeichnung = o.text("bezeichnung"),
+        art = o.text("art"),
+        letztePruefung = o.ym("letztePruefung"),
+        naechstePruefung = o.ym("naechstePruefung"),
+        intervall = o.optInt("intervall", 12),
+        bemerkung = o.text("bemerkung"),
+        eingesteuertAm = o.datum("eingesteuertAm"),
+        abgegebenAm = o.datum("abgegebenAm"),
+        abgabeOrt = o.text("abgabeOrt")
+    )
+
+    private fun pruefung(p: Pruefung) = JSONObject().apply {
+        put("id", p.id); put("lagerort", p.lagerort); put("bezeichnung", p.bezeichnung); put("art", p.art)
+        setzeYm("letztePruefung", p.letztePruefung); setzeYm("naechstePruefung", p.naechstePruefung)
+        put("intervall", p.intervall); put("bemerkung", p.bemerkung)
+        setzeDatum("eingesteuertAm", p.eingesteuertAm); setzeDatum("abgegebenAm", p.abgegebenAm); put("abgabeOrt", p.abgabeOrt)
     }
 
     private fun geraet(o: JSONObject) = Geraet(
@@ -378,9 +421,10 @@ sealed class Ziel {
     data class GeraetZiel(val g: Geraet) : Ziel()
     data class FeuerZiel(val f: Feuerloescher) : Ziel()
     data class FristZiel(val fahrzeugId: String, val frist: Frist) : Ziel()
+    data class PruefungZiel(val p: Pruefung) : Ziel()
 }
 
-enum class Art(val bereich: String) { KALMAT("Kal-Mat"), FEUER("Feuerlöscher"), FRIST("Fahrzeug") }
+enum class Art(val bereich: String) { KALMAT("Kal-Mat"), FEUER("Feuerlöscher"), FRIST("Fahrzeug"), PRUEFUNG("Prüfung") }
 
 data class Termin(
     val id: String,
@@ -411,6 +455,11 @@ fun Daten.termine(ort: String?): List<Termin> {
         val d = listOf(f.standort, if (f.nummer.isEmpty()) "" else "Nr ${f.nummer}").filter { it.isNotEmpty() }.joinToString(" · ")
         t += Termin("f-${f.id}", Art.FEUER, f.titel, d, f.lagerort, n, f.status, true, Ziel.FeuerZiel(f))
     }
+    for (p in pruefungen) {
+        if ((ort != null && p.lagerort != ort) || p.abgegebenAm != null) continue
+        val n = p.naechstePruefung ?: continue
+        t += Termin("p-${p.id}", Art.PRUEFUNG, p.titel, p.art, p.lagerort, n, p.status, p.intervall > 1, Ziel.PruefungZiel(p))
+    }
     for (fz in fahrzeuge) {
         if (ort != null && fz.lagerort != ort) continue
         for (fr in fz.fristen) {
@@ -426,6 +475,7 @@ fun Daten.termine(ort: String?): List<Termin> {
 fun Daten.anzahlFaellig(ort: String): Int =
     geraete.count { it.lagerort == ort && it.istFaellig } +
         feuerloescher.count { it.lagerort == ort && it.istFaellig } +
+        pruefungen.count { it.lagerort == ort && it.istFaellig } +
         fahrzeuge.filter { it.lagerort == ort }.sumOf { it.faelligAnzahl }
 
 /** „1.250 h“ */
@@ -449,3 +499,6 @@ fun stundenLesen(text: String): Double? {
     else if (Regex("^\\d{1,3}(\\.\\d{3})+$").matches(t)) t = t.replace(".", "")
     return t.toDoubleOrNull()
 }
+
+/** alle Einträge, die ein Foto haben können */
+val Daten.fotoIds: List<String> get() = geraete.map { it.id } + feuerloescher.map { it.id } + pruefungen.map { it.id }

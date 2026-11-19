@@ -159,12 +159,28 @@ class Store private constructor(private val ctx: Context) {
         }))
     }
 
+    // MARK: Sonstige Prüfungen
+    fun pruefungSpeichern(p: Pruefung) {
+        val l = daten.pruefungen.toMutableList()
+        val i = l.indexOfFirst { it.id == p.id }
+        if (i >= 0) l[i] = p else l += p
+        aendern(daten.copy(pruefungen = l))
+    }
+
+    fun pruefungLoeschen(p: Pruefung) {
+        Fotos.loeschen(ctx, p.id)
+        fotoGeaendert()
+        aendern(daten.copy(pruefungen = daten.pruefungen.filter { it.id != p.id }))
+    }
+
+    val pruefArten: List<String> get() = daten.pruefungen.map { it.art.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+
     // MARK: Backup
     /** Stand aus Backup übernehmen – wird neu gestempelt und an die anderen Geräte verteilt */
     fun wiederherstellen(d: Daten) {
         aendern(d.copy(fahrzeuge = d.fahrzeuge.map { it.ergaenzt() }))
         if (Sync.aktiv(ctx)) thread {
-            Sync.fotosHolen(ctx, d.geraete.map { it.id })
+            Sync.fotosHolen(ctx, d.fotoIds)
             haupt.post { fotoGeaendert() }
         }
     }
@@ -179,7 +195,8 @@ class Store private constructor(private val ctx: Context) {
 
     fun ortIstLeer(ort: String): Boolean =
         daten.geraete.none { it.lagerort == ort } && daten.fahrzeuge.none { it.lagerort == ort } &&
-            daten.feuerloescher.none { it.lagerort == ort }
+            daten.feuerloescher.none { it.lagerort == ort } &&
+            daten.pruefungen.none { it.lagerort == ort }
 
     fun ortLoeschen(ort: String) = aendern(daten.copy(lagerorte = daten.lagerorte - ort))
 
@@ -219,6 +236,7 @@ class Store private constructor(private val ctx: Context) {
             daten.copy(
                 geraete = daten.geraete.filter { !ids.contains("g:" + it.id) },
                 feuerloescher = daten.feuerloescher.filter { !ids.contains("f:" + it.id) },
+                pruefungen = daten.pruefungen.filter { !ids.contains("p:" + it.id) },
                 fahrzeuge = daten.fahrzeuge.filter { !ids.contains("v:" + it.id) }
             )
         )
@@ -235,7 +253,7 @@ class Store private constructor(private val ctx: Context) {
             val lokal = daten
             if (text == null) {
                 Sync.schreiben(ctx, DatenJson.schreiben(lokal))
-                Sync.alleFotosHochladen(ctx, lokal.geraete.map { it.id })
+                Sync.alleFotosHochladen(ctx, lokal.fotoIds)
                 haupt.post { syncStatus = "Hochgeladen ${uhrzeit()}" }
                 return@thread
             }
@@ -243,7 +261,7 @@ class Store private constructor(private val ctx: Context) {
             when {
                 fremd == null -> haupt.post { syncStatus = "Datei im Ordner ist nicht lesbar" }
                 fremd.stand > lokal.stand -> {
-                    Sync.fotosHolen(ctx, fremd.geraete.map { it.id })
+                    Sync.fotosHolen(ctx, fremd.fotoIds)
                     haupt.post { uebernehmen(fremd) }
                 }
                 fremd.stand < lokal.stand -> {
@@ -261,7 +279,7 @@ class Store private constructor(private val ctx: Context) {
         thread {
             val text = Sync.lesen(ctx) ?: return@thread
             val fremd = try { DatenJson.lesen(text) } catch (e: Exception) { return@thread }
-            Sync.fotosHolen(ctx, fremd.geraete.map { it.id })
+            Sync.fotosHolen(ctx, fremd.fotoIds)
             haupt.post { uebernehmen(fremd) }
         }
     }
@@ -272,7 +290,7 @@ class Store private constructor(private val ctx: Context) {
         val stand = daten
         thread {
             Sync.schreiben(ctx, DatenJson.schreiben(stand))
-            Sync.alleFotosHochladen(ctx, stand.geraete.map { it.id })
+            Sync.alleFotosHochladen(ctx, stand.fotoIds)
             haupt.post { syncStatus = "Hochgeladen ${uhrzeit()}" }
         }
     }
