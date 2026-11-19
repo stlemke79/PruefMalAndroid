@@ -34,18 +34,18 @@ data class Palette(
     val aufAkzent: Color
 )
 
-// Farbgebung wie in Version 1.12 (Erdtöne, Sand-Hintergrund; „In Ordnung“ = Oliv)
+// Design 2.0 „Stahl“: Akzent = Stahlblau; „In Ordnung“ = eigenes Grün; Feld „stahlblau“ = Abgegeben-Farbe (jetzt Violett)
 private val Hell = Palette(
-    akzent = Color(0xFF45662E), ocker = Color(0xFF9A6A12), ziegelrot = Color(0xFFA33A28),
-    stahlblau = Color(0xFF3B5E7E), grau = Color(0xFF6E6B60),
-    hintergrund = Color(0xFFF0EDE0), karte = Color(0xFFFBF9F2), rand = Color(0x3345662E),
-    gruen = Color(0xFF45662E), fuellung = Color(0xFFE2DCC9), aufAkzent = Color.White
+    akzent = Color(0xFF2F5D8C), ocker = Color(0xFF9A6400), ziegelrot = Color(0xFFB3261E),
+    stahlblau = Color(0xFF5B4FA8), grau = Color(0xFF5B6775),
+    hintergrund = Color(0xFFEEF1F5), karte = Color(0xFFFFFFFF), rand = Color(0xFFE3E7EC),
+    gruen = Color(0xFF2E7D4F), fuellung = Color(0xFFDFE5EC), aufAkzent = Color.White
 )
 private val Dunkel = Palette(
-    akzent = Color(0xFF94BA61), ocker = Color(0xFFD9A946), ziegelrot = Color(0xFFE07A62),
-    stahlblau = Color(0xFF85AACB), grau = Color(0xFFA19E92),
-    hintergrund = Color(0xFF181914), karte = Color(0xFF24261E), rand = Color(0x4494BA61),
-    gruen = Color(0xFF94BA61), fuellung = Color(0xFF2E3027), aufAkzent = Color(0xFF14200A)
+    akzent = Color(0xFF7FA8D6), ocker = Color(0xFFF2B544), ziegelrot = Color(0xFFF0605A),
+    stahlblau = Color(0xFFA79BEA), grau = Color(0xFF8B96A3),
+    hintergrund = Color(0xFF0C0E11), karte = Color(0xFF171B20), rand = Color(0xFF262C33),
+    gruen = Color(0xFF6CC48A), fuellung = Color(0xFF1D232B), aufAkzent = Color(0xFF0D1C2C)
 )
 
 val LokalePalette = staticCompositionLocalOf { Hell }
@@ -66,15 +66,15 @@ fun PruefMalTheme(darstellung: String, inhalt: @Composable () -> Unit) {
     val schema = if (dunkel) darkColorScheme(
         primary = p.akzent, onPrimary = p.aufAkzent, secondary = p.ocker, tertiary = p.stahlblau,
         error = p.ziegelrot, background = p.hintergrund, surface = p.karte, surfaceVariant = p.fuellung,
-        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFF2E3027), surfaceContainerHighest = Color(0xFF373A2F),
-        primaryContainer = Color(0xFF34481F), onPrimaryContainer = Color(0xFFD7E8BE),
-        onSurface = Color(0xFFECEBE4), onBackground = Color(0xFFECEBE4), onSurfaceVariant = p.grau
+        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFF1D232B), surfaceContainerHighest = Color(0xFF2C343E),
+        primaryContainer = Color(0xFF1F3550), onPrimaryContainer = Color(0xFFD3E3F5),
+        onSurface = Color(0xFFEEF1F5), onBackground = Color(0xFFEEF1F5), onSurfaceVariant = p.grau
     ) else lightColorScheme(
         primary = p.akzent, onPrimary = p.aufAkzent, secondary = p.ocker, tertiary = p.stahlblau,
         error = p.ziegelrot, background = p.hintergrund, surface = p.karte, surfaceVariant = p.fuellung,
-        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFFF4F1E6), surfaceContainerHighest = Color(0xFFEAE6D8),
-        primaryContainer = Color(0xFFD9E6C6), onPrimaryContainer = Color(0xFF1E3010),
-        onSurface = Color(0xFF1F2018), onBackground = Color(0xFF1F2018), onSurfaceVariant = p.grau
+        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFFF4F6F9), surfaceContainerHighest = Color(0xFFE7EBF0),
+        primaryContainer = Color(0xFFD3E3F5), onPrimaryContainer = Color(0xFF0D1C2C),
+        onSurface = Color(0xFF14202C), onBackground = Color(0xFF14202C), onSurfaceVariant = p.grau
     )
     androidx.compose.runtime.CompositionLocalProvider(LokalePalette provides p) {
         MaterialTheme(colorScheme = schema, content = inhalt)
@@ -162,4 +162,30 @@ fun Karte(modifier: Modifier = Modifier, inhalt: @Composable ColumnScope.() -> U
             .border(BorderStroke(1.dp, P.farben.rand), form),
         content = inhalt
     )
+}
+
+
+/** Einheitliche Symbole: jeder Bereich hat überall DASSELBE Icon (entspricht iOS „Symbol“) */
+object Symbole {
+    val kalmat get() = androidx.compose.material.icons.Icons.Filled.Speed
+    val fahrzeug get() = androidx.compose.material.icons.Icons.Filled.LocalShipping
+    val feuer get() = androidx.compose.material.icons.Icons.Filled.LocalFireDepartment
+    val pruefung get() = androidx.compose.material.icons.Icons.Filled.Checklist
+    val uebersicht get() = androidx.compose.material.icons.Icons.Filled.CheckBox
+    val bestand get() = androidx.compose.material.icons.Icons.Filled.Inventory2
+    val standorte get() = androidx.compose.material.icons.Icons.Filled.Place
+    val einstellungen get() = androidx.compose.material.icons.Icons.Filled.Tune
+}
+
+/** Getönter Plaketten-Hintergrund je Status */
+@Composable
+fun plaketteFarbe(s: Status): Color {
+    val dunkel = LokalePalette.current.hintergrund == Color(0xFF0C0E11)
+    return when (s) {
+        Status.UEBERFAELLIG -> if (dunkel) Color(0xFF3A1F1D) else Color(0xFFF8DEDC)
+        Status.FAELLIG -> if (dunkel) Color(0xFF3A2E14) else Color(0xFFF6E9CF)
+        Status.OK -> if (dunkel) Color(0xFF1B3324) else Color(0xFFDDEEE3)
+        Status.ABGEGEBEN -> if (dunkel) Color(0xFF29253F) else Color(0xFFE6E3F5)
+        else -> LokalePalette.current.fuellung
+    }
 }
