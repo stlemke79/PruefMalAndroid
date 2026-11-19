@@ -77,7 +77,7 @@ object Kalender {
             put(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
             put(CalendarContract.Calendars.NAME, NAME)
             put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, NAME)
-            put(CalendarContract.Calendars.CALENDAR_COLOR, 0xFF456628.toInt())
+            put(CalendarContract.Calendars.CALENDAR_COLOR, 0xFF2F5D8C.toInt())   // Stahlblau (Akzent Design 2.0)
             put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_OWNER)
             put(CalendarContract.Calendars.OWNER_ACCOUNT, NAME)
             put(CalendarContract.Calendars.VISIBLE, 1)

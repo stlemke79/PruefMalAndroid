@@ -2,6 +2,6 @@
 <resources>
     <style name="Theme.PruefMal" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:windowBackground">@color/sand</item>
+        <item name="android:windowBackground">@color/hintergrund</item>
     </style>
 </resources>

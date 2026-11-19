@@ -164,7 +164,102 @@ fun stundenRest(v: Fahrzeug, fr: Frist): String = when {
     else -> restText(v.restStunden(fr))
 }
 
-fun monatText(m: YM?): String = m?.let { "%02d/%04d".format(it.month, it.year) } ?: "–"
+/** Bereichs-Symbol eines Eintrags (überall dasselbe) */
+val EintragArt.symbol: androidx.compose.ui.graphics.vector.ImageVector
+    get() = when (this) {
+        EintragArt.KALMAT -> Symbole.kalmat
+        EintragArt.FEUER -> Symbole.feuer
+        EintragArt.FRIST, EintragArt.FAHRZEUG -> Symbole.fahrzeug
+        EintragArt.PRUEFUNG -> Symbole.pruefung
+    }
+
+val Bereich.symbol: androidx.compose.ui.graphics.vector.ImageVector
+    get() = when (this) {
+        Bereich.KALMAT -> Symbole.kalmat
+        Bereich.FAHRZEUGE -> Symbole.fahrzeug
+        Bereich.FEUER -> Symbole.feuer
+        Bereich.PRUEFUNGEN -> Symbole.pruefung
+    }
+
+/** Aktueller Zeitpunkt als Monatsindex mit Bruchteil (z. B. Mitte des Monats = index + 0,5) */
+private fun jetztMonate(): Double {
+    val d = java.time.LocalDate.now()
+    return YM(d.year, d.monthValue).index + (d.dayOfMonth - 1).toDouble() / d.lengthOfMonth()
+}
+
+/** Verbrauchter Anteil einer Frist nach Stunden (0..1), null wenn nicht berechenbar */
+fun stundenAnteil(v: Fahrzeug, fr: Frist): Float? {
+    val n = fr.naechsteStunden ?: return null
+    val l = fr.letzteStunden ?: fr.stundenIntervall?.let { n - it } ?: return null
+    val s = v.stundenStand ?: return null
+    if (n <= l) return null
+    if (s >= n) return 1f
+    return ((s - l) / (n - l)).toFloat().coerceIn(0f, 1f)
+}
+
+/** Verbrauchter Anteil nach Monaten (0..1), null wenn nicht berechenbar; überfällig = voll */
+fun monatsAnteil(letzte: YM?, naechste: YM?, intervall: Int?): Float? {
+    val n = naechste ?: return null
+    val l = letzte ?: intervall?.takeIf { it > 0 }?.let { n.adding(-it) } ?: return null
+    val gesamt = n.index - l.index
+    if (gesamt <= 0) return null
+    if (n.index < YM.now().index) return 1f
+    return ((jetztMonate() - l.index) / gesamt).toFloat().coerceIn(0f, 1f)
+}
+
+/** Anteil der abgelaufenen Gültigkeit (0..1) – null, wenn nicht berechenbar */
+fun Eintrag.anteil(): Float? {
+    val v = fahrzeug
+    val fr = frist ?: v?.let { dringendste(it) }
+    return when (art) {
+        EintragArt.KALMAT -> geraet?.let { monatsAnteil(it.letztePruefung, it.naechstePruefung, null) }
+        EintragArt.FEUER -> feuer?.let { monatsAnteil(it.letztePruefung, it.naechstePruefung, Feuerloescher.INTERVALL) }
+        EintragArt.PRUEFUNG -> pruefung?.let { monatsAnteil(it.letztePruefung, it.naechstePruefung, it.intervall) }
+        EintragArt.FRIST, EintragArt.FAHRZEUG -> {
+            if (v == null || fr == null) null
+            else if (v.zaehltStunden(fr)) stundenAnteil(v, fr)
+            else monatsAnteil(fr.letzte, fr.naechste, fr.intervall)
+        }
+    }
+}
+
+/** Zeit-Gruppen für Übersicht und Bestand */
+enum class ZeitGruppe(val titel: String) {
+    UEBERFAELLIG("Überfällig"), DIESEN_MONAT("Diesen Monat"), DREI_MONATE("Nächste 3 Monate"), SPAETER("Später"), OHNE("Ohne Datum")
+}
+
+fun Eintrag.zeitGruppe(): ZeitGruppe {
+    if (status == Status.UEBERFAELLIG) return ZeitGruppe.UEBERFAELLIG
+    val s = sortierung
+    if (s == Int.MAX_VALUE) return ZeitGruppe.OHNE
+    val d = s - YM.now().index
+    return when {
+        d < 0 -> ZeitGruppe.UEBERFAELLIG
+        d == 0 -> ZeitGruppe.DIESEN_MONAT
+        d <= 3 -> ZeitGruppe.DREI_MONATE
+        else -> ZeitGruppe.SPAETER
+    }
+}
+
+/** Liste in Zeit-Gruppen aufteilen (Reihenfolge innerhalb bleibt erhalten, leere Gruppen fallen weg) */
+fun List<Eintrag>.nachZeit(): List<Pair<ZeitGruppe, List<Eintrag>>> {
+    val g = groupBy { it.zeitGruppe() }
+    return ZeitGruppe.entries.mapNotNull { z -> g[z]?.takeIf { it.isNotEmpty() }?.let { z to it } }
+}
+
+/** Plaketten-Text einer Frist: „F3 −9“ (Monate bis fällig) bzw. „BS 80 h“ (Reststunden) */
+fun plaketteText(v: Fahrzeug, fr: Frist): String {
+    fun zahl(x: String, negativ: Boolean) = if (negativ) "−$x" else x
+    if (v.zaehltStunden(fr)) {
+        val r = v.restStunden(fr) ?: return "${fr.id} –"
+        return "${fr.id} ${zahl(stundenText(kotlin.math.abs(r)), r < 0)}"
+    }
+    val n = fr.naechste ?: return "${fr.id} –"
+    val d = n.index - YM.now().index
+    return "${fr.id} ${zahl("${kotlin.math.abs(d)}", d < 0)}"
+}
+
+fun monatText(m: YM?): String =m?.let { "%02d/%04d".format(it.month, it.year) } ?: "–"
 
 fun relativText(m: YM?): String {
     if (m == null) return "kein Datum"
@@ -393,10 +488,38 @@ fun MarkenChip(m: Marke) {
     }
 }
 
+/** Dünner Balken: verbrauchter Anteil der Gültigkeit */
+@Composable
+fun FortschrittsBalken(anteil: Float, farbe: Color, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)).background(P.farben.rand)) {
+        Box(Modifier.fillMaxWidth(anteil.coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(50)).background(farbe))
+    }
+}
+
+/** Bereichs-Symbol auf statusgetöntem Grund */
+@Composable
+fun SymbolKachel(icon: androidx.compose.ui.graphics.vector.ImageVector, status: Status, beschreibung: String? = null) {
+    Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(plaketteFarbe(status)), contentAlignment = Alignment.Center) {
+        Icon(icon, beschreibung, tint = statusFarbe(status), modifier = Modifier.size(18.dp))
+    }
+}
+
+/** Kleine Pille „F3 −9“ in Statusfarbe */
+@Composable
+fun Plakette(text: String, status: Status, onClick: (() -> Unit)? = null) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).background(plaketteFarbe(status))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(text, color = statusFarbe(status), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
 @Composable
 fun EintragInhalt(e: Eintrag, pfeil: Boolean = false) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(punktFarbe(e.status)))
+        SymbolKachel(e.art.symbol, e.status)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(e.titel, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -404,6 +527,7 @@ fun EintragInhalt(e: Eintrag, pfeil: Boolean = false) {
                 e.marke?.let { MarkenChip(it); Text("  ·  ", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Text(e.unter, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            e.anteil()?.let { FortschrittsBalken(it, statusFarbe(e.status), Modifier.padding(top = 6.dp)) }
         }
         Spacer(Modifier.width(6.dp))
         Column(horizontalAlignment = Alignment.End) {
@@ -509,9 +633,43 @@ fun LazyListScope.kartenGruppe(liste: List<Eintrag>, pfeil: (Eintrag) -> Boolean
             else -> RoundedCornerShape(0.dp)
         }
         Column(Modifier.clip(form).background(MaterialTheme.colorScheme.surface)) {
-            if (i > 0) HorizontalDivider(color = P.farben.rand, modifier = Modifier.padding(start = 36.dp))
+            if (i > 0) HorizontalDivider(color = P.farben.rand, modifier = Modifier.padding(start = 58.dp))
             EintragZeile(e, pfeil(e), onTap?.let { f -> { f(e) } })
         }
+    }
+}
+
+/** Liste nach Zeit gruppiert: je Gruppe Titel + Karte */
+fun LazyListScope.zeitGruppen(liste: List<Eintrag>, pfeil: (Eintrag) -> Boolean = { false }, onTap: ((Eintrag) -> Unit)? = null) {
+    liste.nachZeit().forEach { (z, l) ->
+        item(key = "zeit-${z.name}") { GruppenTitel(z.titel, "${l.size}") }
+        kartenGruppe(l, pfeil, onTap)
+        item(key = "zeit-${z.name}-abstand") { Spacer(Modifier.height(6.dp)) }
+    }
+}
+
+/** Großer Titel mit Lagerort-Auswahl als Menü: „ELKO ▾“ */
+@Composable
+fun OrtTitel(ort: String, orte: List<String>, unter: String, onOrt: (String) -> Unit, aktion: (@Composable () -> Unit)? = null) {
+    var offen by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
+        Column(Modifier.weight(1f)) {
+            Box {
+                Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { offen = true }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(ort.ifEmpty { "Alle" }, fontSize = 32.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false))
+                    Icon(Icons.Filled.KeyboardArrowDown, "Lagerort wählen", tint = P.farben.akzent, modifier = Modifier.size(30.dp))
+                }
+                DropdownMenu(offen, { offen = false }) {
+                    (listOf("" to "Alle Lagerorte") + orte.map { it to it }).forEach { (wert, text) ->
+                        DropdownMenuItem(text = { Text(text) }, leadingIcon = { if (wert == ort) Icon(Icons.Filled.Check, null) },
+                            onClick = { offen = false; onOrt(wert) })
+                    }
+                }
+            }
+            if (unter.isNotEmpty()) Text(unter, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        aktion?.invoke()
     }
 }
 
@@ -636,13 +794,15 @@ fun UebersichtSeite(ort: String, onOrt: (String) -> Unit) {
                 Zaehler(alle.count { it.status == Status.UEBERFAELLIG }, alle.count { it.status == Status.FAELLIG }, alle.count { it.status == Status.OK }, filter) { filter = it }
             }
         }
-        item { GruppenTitel(titel, "${liste.size} Einträge") }
-        if (liste.isEmpty()) item {
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface).padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(if (filter == null) "Nichts überfällig oder fällig" else "Keine Einträge", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (liste.isEmpty()) {
+            item { GruppenTitel(titel, "0 Einträge") }
+            item {
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface).padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text(if (filter == null) "Nichts überfällig oder fällig" else "Keine Einträge", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
-        kartenGruppe(liste)
+        zeitGruppen(liste)
         item { Hinweis("Nach rechts wischen: ${"Abgegeben / Geprüft / Eingesteuert"} · nach links: Prüfdatum / Abgegeben · lange drücken für mehr") }
     }
 }
@@ -666,7 +826,7 @@ fun BestandSeite(ort: String, onOrt: (String) -> Unit, festerBereich: Bereich? =
 
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp)) {
         item {
-            GrosserTitel(festerBereich?.titel ?: "Bestand") {
+            OrtTitel(ort, store.daten.lagerorte, festerBereich?.titel ?: "Bestand", onOrt) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (bereich == Bereich.KALMAT) Box {
                         RundKnopf(Icons.Filled.SwapVert, "Sortieren") { sortMenue = true }
@@ -688,16 +848,22 @@ fun BestandSeite(ort: String, onOrt: (String) -> Unit, festerBereich: Bereich? =
                 }
             }
         }
-        item { Box(Modifier.padding(vertical = 8.dp)) { LagerChips(ort, store.daten.lagerorte, onOrt) } }
         if (festerBereich == null) item {
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(10.dp)).background(P.farben.fuellung).padding(2.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(P.farben.fuellung).padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Bereich.entries.forEach { b ->
                     val an = b == bereichWahl
-                    Box(
-                        Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (an) MaterialTheme.colorScheme.surface else Color.Transparent)
-                            .clickable { bereichWahl = b; suche = ""; ui.edit().putInt("bestandBereich", b.ordinal).apply() }.heightIn(min = 36.dp),
-                        contentAlignment = Alignment.Center
-                    ) { Text(b.titel, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (an) MaterialTheme.colorScheme.surface else Color.Transparent)
+                            .clickable(onClickLabel = b.titel) { bereichWahl = b; suche = ""; ui.edit().putInt("bestandBereich", b.ordinal).apply() }
+                            .heightIn(min = 48.dp).padding(vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(b.symbol, b.titel, tint = if (an) P.farben.akzent else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                        if (an) Text(b.titel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = P.farben.akzent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
@@ -727,7 +893,8 @@ fun BestandSeite(ort: String, onOrt: (String) -> Unit, festerBereich: Bereich? =
                 Text(if (suche.isEmpty()) "Noch nichts angelegt – mit + hinzufügen." else "Nichts gefunden", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        kartenGruppe(liste, pfeil = { it.art == EintragArt.FAHRZEUG })
+        if (bereich == Bereich.KALMAT && sort != KalSortierung.FAELLIGKEIT) kartenGruppe(liste, pfeil = { it.art == EintragArt.FAHRZEUG })
+        else zeitGruppen(liste, pfeil = { it.art == EintragArt.FAHRZEUG })
         item { Hinweis(if (bereich == Bereich.FEUER || bereich == Bereich.PRUEFUNGEN) "Wischen: geprüft / Prüfdatum · lange drücken: Eingesteuert / Abgegeben" else "Zeile wischen oder lange drücken für mehr Aktionen") }
     }
 }
@@ -736,6 +903,7 @@ fun BestandSeite(ort: String, onOrt: (String) -> Unit, festerBereich: Bereich? =
 // Fahrzeug mit Fristen
 // ---------------------------------------------------------------------------------------------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
     val ctx = LocalContext.current
@@ -774,6 +942,16 @@ fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
             }
         }
         if (v.bemerkung.isNotEmpty()) item { Text(v.bemerkung, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)) }
+        if (aktive.isNotEmpty()) item {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                aktive.sortedBy { v.sortIndex(it) }.forEach { fr ->
+                    Plakette(plaketteText(v, fr), v.status(fr)) { a.fristEdit = v to fr }
+                }
+            }
+        }
         if (v.betriebsstunden) item {
             Row(
                 Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)

@@ -227,8 +227,8 @@ fun App() {
 @Composable
 private fun TabLeiste(tab: Int, ueberfaellig: Int, modifier: Modifier, onWahl: (Int) -> Unit) {
     val eintraege = listOf(
-        Triple("Übersicht", Icons.Filled.CheckBox, 0), Triple("Bestand", Icons.Filled.Inventory2, 1),
-        Triple("Standorte", Icons.Filled.Place, 2), Triple("Einstellungen", Icons.Filled.Tune, 3)
+        Triple("Übersicht", Symbole.uebersicht, 0), Triple("Bestand", Symbole.bestand, 1),
+        Triple("Standorte", Symbole.standorte, 2), Triple("Einstellungen", Symbole.einstellungen, 3)
     )
     Row(
         modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 12.dp).fillMaxWidth().height(66.dp)
@@ -242,14 +242,19 @@ private fun TabLeiste(tab: Int, ueberfaellig: Int, modifier: Modifier, onWahl: (
         eintraege.forEach { (t, icon, i) ->
             val an = tab == i
             val farbe = if (an) P.farben.akzent else MaterialTheme.colorScheme.onSurfaceVariant
+            // Nur Symbole – Beschriftung allein beim gewählten Eintrag
             Column(
-                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp)).clickable { onWahl(i) },
+                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp))
+                    .selectable(an, onClick = { onWahl(i) }, role = androidx.compose.ui.semantics.Role.Tab),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
             ) {
-                BadgedBox(badge = { if (i == 0 && ueberfaellig > 0) Badge(containerColor = P.farben.ziegelrot) { Text("$ueberfaellig") } }) {
-                    Icon(icon, null, tint = farbe)
+                BadgedBox(badge = { if (i == 0 && ueberfaellig > 0) Badge(containerColor = P.farben.ziegelrot, contentColor = Color.White) { Text("$ueberfaellig") } }) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50)).background(if (an) P.farben.akzent.copy(alpha = 0.14f) else Color.Transparent)
+                            .padding(horizontal = 14.dp, vertical = 3.dp)
+                    ) { Icon(icon, t, tint = farbe, modifier = Modifier.size(24.dp)) }
                 }
-                Text(t, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = farbe, maxLines = 1)
+                if (an) Text(t, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = farbe, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
             }
         }
     }
@@ -264,10 +269,10 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
     val d = store.daten
     val o = ort.ifEmpty { null }
     val seiten = listOf(
-        Triple("uebersicht", "Übersicht", Icons.Filled.CheckBox), Triple("kalmat", "Kal-Mat", Icons.Filled.Speed),
-        Triple("fahrzeuge", "Fahrzeuge", Icons.Filled.LocalShipping), Triple("feuer", "Feuerlöscher", Icons.Filled.LocalFireDepartment),
-        Triple("pruefungen", "Sonstige Prüfungen", Icons.Filled.Checklist),
-        Triple("standorte", "Standorte", Icons.Filled.Place), Triple("einstellungen", "Einstellungen", Icons.Filled.Tune)
+        Triple("uebersicht", "Übersicht", Symbole.uebersicht), Triple("kalmat", "Kal-Mat", Symbole.kalmat),
+        Triple("fahrzeuge", "Fahrzeuge", Symbole.fahrzeug), Triple("feuer", "Feuerlöscher", Symbole.feuer),
+        Triple("pruefungen", "Sonstige Prüfungen", Symbole.pruefung),
+        Triple("standorte", "Standorte", Symbole.standorte), Triple("einstellungen", "Einstellungen", Symbole.einstellungen)
     )
     fun badge(s: String) = when (s) {
         "uebersicht" -> d.uebersicht(o).count { it.status == Status.UEBERFAELLIG }
