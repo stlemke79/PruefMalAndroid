@@ -94,19 +94,20 @@ data class Frist(
     companion object {
         val standard = listOf(
             Frist("TMP", 24), Frist("UVV", 12), Frist("SP", 6),
-            Frist("F1", 1), Frist("F2", 6), Frist("F3", 12), Frist("F4", 24), Frist("DGUV3", 12),
+            Frist("F1", 1), Frist("F2", 6), Frist("F3", 12), Frist("F4", 24), Frist("F5", 48), Frist("DGUV3", 12),
             Frist("CO", 12)   // CO-Prüfung
         )
 
         /** Stufe der F-Fristen (F1 = 1 … F4 = 4); eine höhere schließt alle kleineren ein */
         fun fStufe(id: String): Int? =
-            if (id.length == 2 && id[0] == 'F' && id[1] in '1'..'4') id[1] - '0' else null
+            if (id.length == 2 && id[0] == 'F' && id[1] in '1'..'5') id[1] - '0' else null
 
         fun intervallText(m: Int): String = when (m) {
             1 -> "monatlich"
             6 -> "halbjährlich"
             12 -> "jährlich"
             24 -> "alle 2 Jahre"
+            48 -> "alle 4 Jahre"
             else -> "alle $m Monate"
         }
     }

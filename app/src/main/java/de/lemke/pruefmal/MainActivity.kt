@@ -412,7 +412,7 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
             Zeile("Kalender", if (Kalender.aktiv(ctx)) "an" else "aus", trenner = false) { kalenderOffen = true }
         }
         Gruppe("Fristen") {
-            Zeile("F-Fristen", "F4 → F3, F2, F1")
+            Zeile("F-Fristen", "F5 → F4 … F1")
             Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Text("Zugführer (E-Mail)", fontSize = 16.sp)
                 OutlinedTextField(empfaenger, { empfaenger = it; ui.edit().putString("zugfuehrerMail", it.trim()).apply() },

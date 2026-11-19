@@ -730,7 +730,7 @@ fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
         item { Spacer(Modifier.height(8.dp)) }
         if (aktive.isEmpty()) item { Hinweis("Keine Fristen aktiv – über ⋯ → Bearbeiten einschalten.") }
         kartenGruppe(aktive.map { eintragVon(v, it, true) }) { e -> e.frist?.let { a.fristEdit = v to it } }
-        item { Hinweis("Eine höhere F-Frist schließt die kleineren ein (F4 → F3, F2, F1). Antippen ändert das Prüfdatum.") }
+        item { Hinweis("Eine höhere F-Frist schließt die kleineren ein (F5 → F4 … F1). Antippen ändert das Prüfdatum.") }
         item {
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f)) {
