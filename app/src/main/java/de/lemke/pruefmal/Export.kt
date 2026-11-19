@@ -73,22 +73,24 @@ object Export {
         val zusatz = if (fz.kennzeichen.isEmpty()) "" else " (${fz.kennzeichen})"
         val datei = fz.name.replace(" ", "_").replace("/", "-")
         return ExportTabelle(
-            titel = "${fz.lagerort} - ${fz.name}$zusatz - Fristen",
+            titel = "${fz.lagerort} - ${fz.name}$zusatz - Fristen" + if (fz.betriebsstunden) " (Stand ${stundenText(fz.stundenStand)})" else "",
             dateiname = "${fz.lagerort}_${datei}_Fristen",
             spalten = listOf("Frist", "Intervall", "eingesteuert", "letzte Prüfung", "nächste Prüfung", "Status"),
             breiten = listOf(70f, 120f, 100f, 110f, 110f, 276f),
             zeilen = aktive.map { fr ->
-                val st = when (fr.status) {
+                val st = when (fz.status(fr)) {
                     Status.ABGEGEBEN -> "abgegeben " + (fr.abgegebenAm?.let { fmtDatum(it) } ?: "") + (if (fr.abgabeOrt.isEmpty()) "" else " – ${fr.abgabeOrt}")
                     Status.UEBERFAELLIG -> "überfällig"
                     Status.FAELLIG -> "fällig"
                     Status.OK -> "ok"
                     else -> ""
                 }
-                listOf(fr.id, Frist.intervallText(fr.intervall), fr.eingesteuertAm?.let { fmtDatum(it) } ?: "",
+                if (fz.zaehltStunden(fr)) listOf(fr.id, fr.stundenIntervall?.let { "alle $it h" } ?: "–", fr.eingesteuertAm?.let { fmtDatum(it) } ?: "",
+                    stundenText(fr.letzteStunden), stundenText(fr.naechsteStunden), st)
+                else listOf(fr.id, Frist.intervallText(fr.intervall), fr.eingesteuertAm?.let { fmtDatum(it) } ?: "",
                     fr.letzte?.short ?: "", fr.naechste?.short ?: "", st)
             },
-            status = aktive.map { it.status }
+            status = aktive.map { fz.status(it) }
         )
     }
 
@@ -123,7 +125,7 @@ object Export {
             val karte = if (!s.amLagerort && s.lat != null && s.lon != null) Geo.kartenLink(s.lat, s.lon) else null
             val name = if (f.kennzeichen.isEmpty()) f.name else "${f.kennzeichen} · ${f.name}"
             f.fristen.filter { it.aktiv }.forEachIndexed { n, fr ->
-                val st = when (fr.status) {
+                val st = when (f.status(fr)) {
                     Status.ABGEGEBEN -> "abgegeben " + (fr.abgegebenAm?.let { fmtDatum(it) } ?: "")
                     Status.UEBERFAELLIG -> "überfällig"
                     Status.FAELLIG -> "fällig"
@@ -131,11 +133,15 @@ object Export {
                     else -> ""
                 }
                 zeilen += listOf(
-                    if (n == 0) "$name\n${f.lagerort}" + (if (s.amLagerort) "" else "\nStandort: ${s.ort}") else "",
-                    fr.id, Frist.intervallText(fr.intervall), fr.eingesteuertAm?.let { fmtDatum(it) } ?: "",
-                    fr.letzte?.short ?: "", fr.naechste?.short ?: "", st, if (fr.abgegebenAm != null) fr.abgabeOrt else ""
+                    if (n == 0) "$name\n${f.lagerort}" + (if (s.amLagerort) "" else "\nStandort: ${s.ort}") +
+                        (if (f.betriebsstunden) "\nStand ${stundenText(f.stundenStand)}" else "") else "",
+                    fr.id, if (f.zaehltStunden(fr)) (fr.stundenIntervall?.let { "alle $it h" } ?: "–") else Frist.intervallText(fr.intervall),
+                    fr.eingesteuertAm?.let { fmtDatum(it) } ?: "",
+                    if (f.zaehltStunden(fr)) stundenText(fr.letzteStunden) else fr.letzte?.short ?: "",
+                    if (f.zaehltStunden(fr)) stundenText(fr.naechsteStunden) else fr.naechste?.short ?: "",
+                    st, if (fr.abgegebenAm != null) fr.abgabeOrt else ""
                 )
-                status += fr.status
+                status += f.status(fr)
                 val l = mutableMapOf<Int, String>()
                 if (fr.abgegebenAm != null && fr.abgabeLat != null && fr.abgabeLon != null) l[7] = Geo.kartenLink(fr.abgabeLat, fr.abgabeLon)
                 else if (n == 0 && karte != null) l[0] = karte

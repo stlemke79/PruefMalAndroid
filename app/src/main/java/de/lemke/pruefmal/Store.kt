@@ -137,12 +137,26 @@ class Store private constructor(private val ctx: Context) {
                         neu != null && neu != alt?.letzte && stufe != null && s != null && s < stufe &&
                             (u.letzte == null || u.letzte < neu) ->
                             u.copy(letzte = neu, naechste = neu.adding(u.intervall), eingesteuertAm = null, abgegebenAm = null, abgabeOrt = "")
+                        // dasselbe nach Betriebsstunden
+                        fz.zaehltStunden(frist) && fz.zaehltStunden(u) && frist.letzteStunden != null &&
+                            frist.letzteStunden != alt?.letzteStunden && stufe != null && s != null && s < stufe &&
+                            (u.letzteStunden == null || u.letzteStunden < frist.letzteStunden) ->
+                            u.copy(letzteStunden = frist.letzteStunden,
+                                naechsteStunden = u.stundenIntervall?.let { frist.letzteStunden + it } ?: u.naechsteStunden,
+                                eingesteuertAm = null, abgegebenAm = null, abgabeOrt = "")
                         else -> u
                     }
                 })
             }
         }
         aendern(daten.copy(fahrzeuge = l))
+    }
+
+    /** Stundenzähler eines Fahrzeugs eintragen */
+    fun stundenSetzen(fahrzeugId: String, stand: Double) {
+        aendern(daten.copy(fahrzeuge = daten.fahrzeuge.map {
+            if (it.id == fahrzeugId) it.copy(stundenStand = stand, stundenDatum = System.currentTimeMillis()) else it
+        }))
     }
 
     // MARK: Backup

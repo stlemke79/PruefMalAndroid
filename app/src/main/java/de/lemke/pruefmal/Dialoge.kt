@@ -481,17 +481,51 @@ fun FahrzeugEditor(start: Fahrzeug, onFertig: () -> Unit) {
     val store = remember { Store.get(ctx) }
     var fz by remember { mutableStateOf(start) }
     var loeschenFrage by remember { mutableStateOf(false) }
-    EditorRahmen("Fahrzeug", sichernAktiv = fz.name.isNotBlank(), onAbbrechen = onFertig, onSichern = { store.fahrzeugSpeichern(fz); onFertig() }) {
+    var standText by remember { mutableStateOf(start.stundenStand?.let { "%.0f".format(it) } ?: "") }
+    EditorRahmen("Fahrzeug", sichernAktiv = fz.name.isNotBlank(), onAbbrechen = onFertig, onSichern = {
+        var f = fz
+        if (f.betriebsstunden) {
+            val neu = stundenLesen(standText)
+            if (neu != f.stundenStand) f = f.copy(stundenStand = neu, stundenDatum = neu?.let { System.currentTimeMillis() })
+        }
+        f = f.copy(fristen = f.fristen.map { fr ->
+            val l = fr.letzteStunden; val iv = fr.stundenIntervall
+            if (f.zaehltStunden(fr) && l != null && iv != null && fr.naechsteStunden == null) fr.copy(naechsteStunden = l + iv) else fr
+        })
+        store.fahrzeugSpeichern(f); onFertig()
+    }) {
         Abschnitt("Fahrzeug")
         Feld("Name", fz.name, { fz = fz.copy(name = it) })
         Feld("Kennzeichen", fz.kennzeichen, { fz = fz.copy(kennzeichen = it) })
         Feld("Bemerkungen", fz.bemerkung, { fz = fz.copy(bemerkung = it) }, mehrzeilig = true)
+        Abschnitt("Zähler")
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text("Betriebsstunden", modifier = Modifier.weight(1f))
+            Switch(fz.betriebsstunden, { fz = fz.copy(betriebsstunden = it) })
+        }
+        if (fz.betriebsstunden) {
+            Feld("Aktueller Stand (h)", standText, { standText = it }, zahl = true)
+            Feld("Vorwarnung (h vorher)", fz.stundenVorlauf.toString(), { t -> t.filter { it.isDigit() }.toIntOrNull()?.let { fz = fz.copy(stundenVorlauf = it) } }, zahl = true)
+            Text("Bei jeder Frist unten wählen, ob sie nach Monaten oder nach Stunden zählt.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Abschnitt("Fristen")
+        fun aendere(id: String, f: (Frist) -> Frist) { fz = fz.copy(fristen = fz.fristen.map { if (it.id == id) f(it) else it }) }
         fz.fristen.forEach { fr ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Switch(fr.aktiv, { a -> fz = fz.copy(fristen = fz.fristen.map { if (it.id == fr.id) it.copy(aktiv = a) else it }) })
-                Text("  ${fr.id}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                IntervallWahl(fr.intervall) { m -> fz = fz.copy(fristen = fz.fristen.map { if (it.id == fr.id) it.copy(intervall = m) else it }) }
+                Switch(fr.aktiv, { a -> aendere(fr.id) { it.copy(aktiv = a) } })
+                Text("  ${fristName(fr.id)}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (fz.zaehltStunden(fr)) {
+                    OutlinedTextField(fr.stundenIntervall?.toString() ?: "", { t -> aendere(fr.id) { it.copy(stundenIntervall = t.filter { c -> c.isDigit() }.toIntOrNull()) } },
+                        singleLine = true, suffix = { Text("h") }, placeholder = { Text("250") }, modifier = Modifier.width(110.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                } else IntervallWahl(fr.intervall) { m -> aendere(fr.id) { it.copy(intervall = m) } }
+            }
+            if (fz.betriebsstunden && fr.aktiv) {
+                Row(Modifier.fillMaxWidth().padding(start = 52.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(!fr.nachStunden, { aendere(fr.id) { it.copy(nachStunden = false) } }, label = { Text("Monate") })
+                    FilterChip(fr.nachStunden, { aendere(fr.id) { it.copy(nachStunden = true) } }, label = { Text("Stunden") })
+                }
             }
         }
         TextButton(onClick = { loeschenFrage = true }, modifier = Modifier.padding(vertical = 16.dp)) {
@@ -512,9 +546,41 @@ fun FristEditor(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Aktiv", modifier = Modifier.weight(1f)); Switch(fr.aktiv, { fr = fr.copy(aktiv = it) })
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!fz.zaehltStunden(fr)) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Intervall", modifier = Modifier.weight(1f)); IntervallWahl(fr.intervall) { fr = fr.copy(intervall = it) }
         }
+        if (fz.zaehltStunden(fr)) {
+            Abschnitt("Betriebsstunden")
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
+                Text("Aktueller Stand", modifier = Modifier.weight(1f)); Text(stundenText(fz.stundenStand), fontWeight = FontWeight.SemiBold)
+            }
+            var letzteText by remember { mutableStateOf(fr.letzteStunden?.let { "%.0f".format(it) } ?: "") }
+            var naechsteText by remember { mutableStateOf(fr.naechsteStunden?.let { "%.0f".format(it) } ?: "") }
+            var ivText by remember { mutableStateOf(fr.stundenIntervall?.toString() ?: "") }
+            Feld("Intervall (h)", ivText, { t ->
+                ivText = t
+                val iv = t.filter { it.isDigit() }.toIntOrNull()
+                val l = fr.letzteStunden
+                fr = fr.copy(stundenIntervall = iv, naechsteStunden = if (l != null && iv != null) l + iv else fr.naechsteStunden)
+                if (l != null && iv != null) naechsteText = "%.0f".format(l + iv)
+            }, zahl = true)
+            Feld("Letzte Prüfung bei (h)", letzteText, { t ->
+                letzteText = t
+                val l = stundenLesen(t)
+                val iv = fr.stundenIntervall
+                fr = fr.copy(letzteStunden = l, naechsteStunden = if (l != null && iv != null) l + iv else fr.naechsteStunden)
+                if (l != null && iv != null) naechsteText = "%.0f".format(l + iv)
+            }, zahl = true)
+            Feld("Nächste Prüfung bei (h)", naechsteText, { t -> naechsteText = t; fr = fr.copy(naechsteStunden = stundenLesen(t)) }, zahl = true)
+            TextButton(enabled = fz.stundenStand != null, onClick = {
+                val s = fz.stundenStand ?: return@TextButton
+                val n = fr.stundenIntervall?.let { s + it }
+                fr = fr.copy(letzteStunden = s, naechsteStunden = n, eingesteuertAm = null, abgegebenAm = null, abgabeOrt = "")
+                letzteText = "%.0f".format(s); naechsteText = n?.let { "%.0f".format(it) } ?: ""
+            }) { Icon(Icons.Filled.CheckCircle, null); Text(" Prüfung erledigt (beim aktuellen Stand)") }
+            Text(restText(fr.naechsteStunden?.let { n -> fz.stundenStand?.let { n - it } }) + ". Stunden-Fristen stehen nicht im Kalender – den Stand regelmäßig beim Fahrzeug eintragen.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp))
+        } else {
         Abschnitt("Prüfung")
         MonatFeld("Letzte Prüfung", fr.letzte) { v ->
             fr = fr.copy(letzte = v, naechste = v?.adding(fr.intervall) ?: fr.naechste, eingesteuertAm = null, abgegebenAm = null, abgabeOrt = "")
@@ -524,6 +590,7 @@ fun FristEditor(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
             Erinnerungen.beschreibung(Daten(fahrzeuge = listOf(fz.copy(fristen = listOf(fr.copy(abgegebenAm = null, aktiv = true))))).termine(null).firstOrNull()),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)
         )
+        }
         if (fr.eingesteuertAm != null || fr.abgegebenAm != null) {
             Abschnitt("Stand")
             fr.eingesteuertAm?.let { Text("Eingesteuert ${fmtDatum(it)}", color = P.farben.ocker) }

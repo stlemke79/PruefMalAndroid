@@ -182,6 +182,27 @@ fun App() {
                     { store.fahrzeugLoeschen(v); a.loeschenFahrzeug = null; a.fahrzeugOffen = null }, { a.loeschenFahrzeug = null })
             }
             a.fotoGross?.let { FotoVollbild(it) { a.fotoGross = null } }
+            a.stundenFahrzeug?.let { v ->
+                var text by remember(v.id) { mutableStateOf(v.stundenStand?.let { "%.0f".format(it) } ?: "") }
+                AlertDialog(
+                    onDismissRequest = { a.stundenFahrzeug = null },
+                    title = { Text("Stundenzähler „${v.name}“") },
+                    text = {
+                        Column {
+                            Text("Aktuellen Stand des Betriebsstundenzählers eingeben.", modifier = Modifier.padding(bottom = 8.dp))
+                            OutlinedTextField(text, { text = it }, singleLine = true, suffix = { Text("h") }, modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(enabled = stundenLesen(text) != null, onClick = {
+                            stundenLesen(text)?.let { a.standSichern(v, it) }
+                            a.stundenFahrzeug = null
+                        }) { Text("Sichern") }
+                    },
+                    dismissButton = { TextButton(onClick = { a.stundenFahrzeug = null }) { Text("Abbrechen") } }
+                )
+            }
             importPaket?.let { p ->
                 ImportDialog(p, ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }, onFertig = { ziel, info ->
                     importPaket = null

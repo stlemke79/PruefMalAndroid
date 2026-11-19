@@ -80,7 +80,12 @@ data class Frist(
     val abgegebenAm: Long? = null,
     val abgabeOrt: String = "",
     val abgabeLat: Double? = null,      // Standort bei Abgabe (nur Fahrzeug-Fristen)
-    val abgabeLon: Double? = null
+    val abgabeLon: Double? = null,
+    // Betriebsstunden (nur wenn das Fahrzeug Betriebsstunden führt)
+    val nachStunden: Boolean = false,
+    val stundenIntervall: Int? = null,
+    val letzteStunden: Double? = null,
+    val naechsteStunden: Double? = null
 ) {
     val vorlauf: Int get() = if (intervall > 1) 1 else 0
     val status: Status get() = if (abgegebenAm != null) Status.ABGEGEBEN else fristStatus(naechste, vorlauf)
@@ -120,9 +125,47 @@ data class Fahrzeug(
     val name: String,
     val kennzeichen: String = "",
     val bemerkung: String = "",
-    val fristen: List<Frist> = Frist.standard
+    val fristen: List<Frist> = Frist.standard,
+    val betriebsstunden: Boolean = false,
+    val stundenStand: Double? = null,
+    val stundenDatum: Long? = null,
+    val stundenVorlauf: Int = 20
 ) {
-    val faelligAnzahl: Int get() = fristen.count { it.istFaellig }
+    val faelligAnzahl: Int get() = fristen.count { istFaellig(it) }
+
+    fun zaehltStunden(fr: Frist) = betriebsstunden && fr.nachStunden
+
+    fun restStunden(fr: Frist): Double? {
+        if (!zaehltStunden(fr)) return null
+        val n = fr.naechsteStunden ?: return null
+        val s = stundenStand ?: return null
+        return n - s
+    }
+
+    /** Status einer Frist – nach Monaten oder nach Betriebsstunden */
+    fun status(fr: Frist): Status {
+        if (fr.abgegebenAm != null) return Status.ABGEGEBEN
+        if (!zaehltStunden(fr)) return fr.status
+        val rest = restStunden(fr) ?: return Status.KEIN_DATUM
+        return when {
+            rest <= 0 -> Status.UEBERFAELLIG
+            rest <= stundenVorlauf -> Status.FAELLIG
+            else -> Status.OK
+        }
+    }
+
+    fun istFaellig(fr: Frist): Boolean = fr.aktiv && status(fr).let { it == Status.UEBERFAELLIG || it == Status.FAELLIG }
+
+    /** Sortierschlüssel (Monatsindex); Stunden-Fristen nach Dringlichkeit */
+    fun sortIndex(fr: Frist): Int {
+        if (!zaehltStunden(fr)) return fr.naechste?.index ?: Int.MAX_VALUE
+        return when (status(fr)) {
+            Status.UEBERFAELLIG -> YM.now().index - 1
+            Status.FAELLIG -> YM.now().index
+            Status.OK -> YM.now().index + 6
+            else -> Int.MAX_VALUE
+        }
+    }
     val anzeigeName: String get() = if (kennzeichen.isEmpty()) name else "$kennzeichen · $name"
 
     val standort: FahrzeugStandort
@@ -261,7 +304,11 @@ object DatenJson {
         abgegebenAm = o.datum("abgegebenAm"),
         abgabeOrt = o.text("abgabeOrt"),
         abgabeLat = if (o.has("abgabeLat") && !o.isNull("abgabeLat")) o.getDouble("abgabeLat") else null,
-        abgabeLon = if (o.has("abgabeLon") && !o.isNull("abgabeLon")) o.getDouble("abgabeLon") else null
+        abgabeLon = if (o.has("abgabeLon") && !o.isNull("abgabeLon")) o.getDouble("abgabeLon") else null,
+        nachStunden = o.optBoolean("nachStunden", false),
+        stundenIntervall = if (o.has("stundenIntervall") && !o.isNull("stundenIntervall")) o.getInt("stundenIntervall") else null,
+        letzteStunden = if (o.has("letzteStunden") && !o.isNull("letzteStunden")) o.getDouble("letzteStunden") else null,
+        naechsteStunden = if (o.has("naechsteStunden") && !o.isNull("naechsteStunden")) o.getDouble("naechsteStunden") else null
     )
 
     private fun frist(f: Frist) = JSONObject().apply {
@@ -271,6 +318,10 @@ object DatenJson {
         put("abgabeOrt", f.abgabeOrt)
         f.abgabeLat?.let { put("abgabeLat", it) }
         f.abgabeLon?.let { put("abgabeLon", it) }
+        put("nachStunden", f.nachStunden)
+        f.stundenIntervall?.let { put("stundenIntervall", it) }
+        f.letzteStunden?.let { put("letzteStunden", it) }
+        f.naechsteStunden?.let { put("naechsteStunden", it) }
     }
 
     private fun fahrzeug(o: JSONObject) = Fahrzeug(
@@ -279,13 +330,21 @@ object DatenJson {
         name = o.text("name"),
         kennzeichen = o.text("kennzeichen"),
         bemerkung = o.text("bemerkung"),
-        fristen = o.optJSONArray("fristen").liste(::frist)
+        fristen = o.optJSONArray("fristen").liste(::frist),
+        betriebsstunden = o.optBoolean("betriebsstunden", false),
+        stundenStand = if (o.has("stundenStand") && !o.isNull("stundenStand")) o.getDouble("stundenStand") else null,
+        stundenDatum = o.datum("stundenDatum"),
+        stundenVorlauf = o.optInt("stundenVorlauf", 20)
     )
 
     private fun fahrzeug(f: Fahrzeug) = JSONObject().apply {
         put("id", f.id); put("lagerort", f.lagerort); put("name", f.name)
         put("kennzeichen", f.kennzeichen); put("bemerkung", f.bemerkung)
         put("fristen", JSONArray().apply { f.fristen.forEach { put(frist(it)) } })
+        put("betriebsstunden", f.betriebsstunden)
+        f.stundenStand?.let { put("stundenStand", it) }
+        setzeDatum("stundenDatum", f.stundenDatum)
+        put("stundenVorlauf", f.stundenVorlauf)
     }
 
     private fun feuer(o: JSONObject) = Feuerloescher(
@@ -354,7 +413,7 @@ fun Daten.termine(ort: String?): List<Termin> {
     for (fz in fahrzeuge) {
         if (ort != null && fz.lagerort != ort) continue
         for (fr in fz.fristen) {
-            if (!fr.aktiv || fr.abgegebenAm != null) continue
+            if (!fr.aktiv || fr.abgegebenAm != null || fz.zaehltStunden(fr)) continue   // Stunden-Fristen haben kein Datum
             val n = fr.naechste ?: continue
             t += Termin("v-${fz.id}-${fr.id}", Art.FRIST, "${fr.id} – ${fz.anzeigeName}", Frist.intervallText(fr.intervall),
                 fz.lagerort, n, fr.status, fr.intervall > 1, Ziel.FristZiel(fz.id, fr))
@@ -367,3 +426,25 @@ fun Daten.anzahlFaellig(ort: String): Int =
     geraete.count { it.lagerort == ort && it.istFaellig } +
         feuerloescher.count { it.lagerort == ort && it.istFaellig } +
         fahrzeuge.filter { it.lagerort == ort }.sumOf { it.faelligAnzahl }
+
+/** „1.250 h“ */
+fun stundenText(h: Double?): String {
+    if (h == null) return "–"
+    val f = java.text.NumberFormat.getNumberInstance(Locale.GERMANY).apply { maximumFractionDigits = 1 }
+    return f.format(h) + " h"
+}
+
+/** „noch 80 h“ / „12 h drüber“ */
+fun restText(rest: Double?): String = when {
+    rest == null -> "Stand fehlt"
+    rest <= 0 -> stundenText(-rest) + " drüber"
+    else -> "noch " + stundenText(rest)
+}
+
+/** Eingabe „1.234,5“ / „1234.5“ → Zahl */
+fun stundenLesen(text: String): Double? {
+    var t = text.replace("h", "").trim()
+    if (t.contains(',')) t = t.replace(".", "").replace(',', '.')
+    else if (Regex("^\\d{1,3}(\\.\\d{3})+$").matches(t)) t = t.replace(".", "")
+    return t.toDoubleOrNull()
+}

@@ -55,8 +55,14 @@ data class Eintrag(
     val geraet: Geraet? = null,
     val feuer: Feuerloescher? = null,
     val fahrzeug: Fahrzeug? = null,
-    val frist: Frist? = null
-)
+    val frist: Frist? = null,
+    /** Betriebsstunden statt Monat */
+    val stunden: String? = null,
+    val rest: String? = null,
+    val sortIndex: Int? = null
+) {
+    val sortierung: Int get() = sortIndex ?: monat?.index ?: Int.MAX_VALUE
+}
 
 fun fristName(id: String) = if (id == "CO") "CO-Prüfung" else id
 
@@ -78,17 +84,23 @@ fun eintragVon(v: Fahrzeug, fr: Frist, imFahrzeug: Boolean): Eintrag =
     Eintrag("v-${v.id}-${fr.id}", EintragArt.FRIST,
         if (imFahrzeug) fristName(fr.id) else "${fristName(fr.id)} · ${v.name}",
         if (imFahrzeug) Frist.intervallText(fr.intervall) else listOf(v.kennzeichen, v.lagerort).filter { it.isNotEmpty() }.joinToString(" · "),
-        fr.naechste, fr.status, marke(fr.abgegebenAm, fr.eingesteuertAm), fahrzeug = v, frist = fr)
+        fr.naechste, v.status(fr), marke(fr.abgegebenAm, fr.eingesteuertAm), fahrzeug = v, frist = fr,
+        stunden = if (v.zaehltStunden(fr)) stundenText(fr.naechsteStunden) else null,
+        rest = if (v.zaehltStunden(fr)) restText(v.restStunden(fr)) else null,
+        sortIndex = v.sortIndex(fr))
 
-fun dringendste(v: Fahrzeug): Frist? = v.fristen.filter { it.aktiv && it.naechste != null }.minByOrNull { it.naechste!!.index }
+fun dringendste(v: Fahrzeug): Frist? = v.fristen.filter { it.aktiv && v.sortIndex(it) != Int.MAX_VALUE }.minByOrNull { v.sortIndex(it) }
 
 fun eintragVon(v: Fahrzeug, mitOrt: Boolean = true): Eintrag {
     val w = dringendste(v)
     val aktive = v.fristen.filter { it.aktiv }
     val unter = listOf(if (mitOrt) v.lagerort else "", w?.let { "nächste: ${fristName(it.id)}" } ?: "keine Frist").filter { it.isNotEmpty() }.joinToString(" · ")
     return Eintrag("fz-${v.id}", EintragArt.FAHRZEUG, v.anzeigeName, unter, w?.naechste,
-        w?.let { fristStatus(it.naechste, it.vorlauf) } ?: Status.KEIN_DATUM,
-        marke(aktive.mapNotNull { it.abgegebenAm }.maxOrNull(), aktive.mapNotNull { it.eingesteuertAm }.maxOrNull()), fahrzeug = v)
+        w?.let { v.status(it) } ?: Status.KEIN_DATUM,
+        marke(aktive.mapNotNull { it.abgegebenAm }.maxOrNull(), aktive.mapNotNull { it.eingesteuertAm }.maxOrNull()), fahrzeug = v,
+        stunden = w?.takeIf { v.zaehltStunden(it) }?.let { stundenText(it.naechsteStunden) },
+        rest = w?.takeIf { v.zaehltStunden(it) }?.let { restText(v.restStunden(it)) },
+        sortIndex = w?.let { v.sortIndex(it) })
 }
 
 /** Offene Termine (ohne Abgegebene), dringendste zuerst */
@@ -98,9 +110,9 @@ fun Daten.uebersicht(ort: String?): List<Eintrag> {
     geraete.filter { (ort == null || it.lagerort == ort) && it.abgegebenAm == null && it.naechstePruefung != null }.forEach { l += eintragVon(it, mitOrt) }
     feuerloescher.filter { (ort == null || it.lagerort == ort) && it.abgegebenAm == null && it.naechstePruefung != null }.forEach { l += eintragVon(it, mitOrt) }
     fahrzeuge.filter { ort == null || it.lagerort == ort }.forEach { v ->
-        v.fristen.filter { it.aktiv && it.abgegebenAm == null && it.naechste != null }.forEach { l += eintragVon(v, it, false) }
+        v.fristen.filter { it.aktiv && it.abgegebenAm == null && v.sortIndex(it) != Int.MAX_VALUE }.forEach { l += eintragVon(v, it, false) }
     }
-    return l.sortedWith(compareBy({ it.monat?.index ?: Int.MAX_VALUE }, { it.titel }))
+    return l.sortedWith(compareBy({ it.sortierung }, { it.titel }))
 }
 
 enum class Bereich(val titel: String) { KALMAT("Kal-Mat"), FAHRZEUGE("Fahrzeuge"), FEUER("Feuerlöscher") }
@@ -111,7 +123,7 @@ fun Daten.bestand(b: Bereich, ort: String, suche: String, sort: KalSortierung = 
     val mitOrt = ort.isEmpty()
     val q = suche.trim().lowercase()
     fun passt(t: List<String>) = q.isEmpty() || t.joinToString(" ").lowercase().contains(q)
-    val nachMonat = compareBy<Eintrag>({ it.monat?.index ?: Int.MAX_VALUE }, { it.titel })
+    val nachMonat = compareBy<Eintrag>({ it.sortierung }, { it.titel })
     return when (b) {
         Bereich.KALMAT -> {
             val l = geraete.filter { (ort.isEmpty() || it.lagerort == ort) && passt(listOf(it.materialtext, it.versorgNr, it.serialNr, it.equipmentNr, it.bemerkung)) }
@@ -163,6 +175,7 @@ class Aktionen(private val store: Store) {
     var loeschenFahrzeug by mutableStateOf<Fahrzeug?>(null)
     var fotoGross by mutableStateOf<Bitmap?>(null)
     var toast by mutableStateOf<String?>(null)
+    var stundenFahrzeug by mutableStateOf<Fahrzeug?>(null)
     /** geöffnetes Fahrzeug (Detailseite) */
     var fahrzeugOffen by mutableStateOf<String?>(null)
 
@@ -218,10 +231,17 @@ class Aktionen(private val store: Store) {
             EintragArt.FEUER -> e.feuer?.let { feuerEdit = it to false }
             EintragArt.FRIST -> { val v = e.fahrzeug; val fr = e.frist; if (v != null && fr != null) abgeben(v, fr) }
             EintragArt.FAHRZEUG -> e.fahrzeug?.let { v ->
-                val fr = v.fristen.filter { it.aktiv && it.abgegebenAm == null && it.naechste != null }.minByOrNull { it.naechste!!.index } ?: dringendste(v)
+                val fr = v.fristen.filter { it.aktiv && it.abgegebenAm == null && v.sortIndex(it) != Int.MAX_VALUE }.minByOrNull { v.sortIndex(it) } ?: dringendste(v)
                 if (fr != null) abgeben(v, fr)
             }
         }
+    }
+
+    fun standSichern(v: Fahrzeug, h: Double) {
+        store.stundenSetzen(v.id, h)
+        val neu = store.daten.fahrzeuge.firstOrNull { it.id == v.id } ?: v
+        val faellig = neu.fristen.filter { neu.zaehltStunden(it) && neu.istFaellig(it) }.map { fristName(it.id) }
+        meldung("Stand ${stundenText(h)}" + if (faellig.isEmpty()) "" else " – fällig: " + faellig.joinToString(", "))
     }
 
     fun zurueck(g: Geraet) {
@@ -324,8 +344,8 @@ fun EintragInhalt(e: Eintrag, pfeil: Boolean = false) {
         }
         Spacer(Modifier.width(6.dp))
         Column(horizontalAlignment = Alignment.End) {
-            Text(monatText(e.monat), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(if (e.status == Status.ABGEGEBEN) "abgegeben" else relativText(e.monat), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            Text(e.stunden?.let { "bei $it" } ?: monatText(e.monat), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (e.status == Status.ABGEGEBEN) "abgegeben" else (e.rest ?: relativText(e.monat)), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 color = if (e.status == Status.OK || e.status == Status.KEIN_DATUM) MaterialTheme.colorScheme.onSurfaceVariant else punktFarbe(e.status))
         }
         if (pfeil) Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
@@ -678,6 +698,23 @@ fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
             }
         }
         if (v.bemerkung.isNotEmpty()) item { Text(v.bemerkung, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)) }
+        if (v.betriebsstunden) item {
+            Row(
+                Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)
+                    .clickable { a.stundenFahrzeug = v }.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Speed, null, tint = P.farben.akzent)
+                Text("  Stundenzähler", fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(stundenText(v.stundenStand), fontWeight = FontWeight.SemiBold)
+                    Text(v.stundenDatum?.let { "Stand ${fmtDatum(it)}" } ?: "noch nicht eingetragen", fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.Filled.Edit, "Stand eingeben", tint = P.farben.akzent, modifier = Modifier.padding(start = 8.dp).size(18.dp))
+            }
+        }
+        if (v.betriebsstunden) item { Hinweis("Antippen, um den aktuellen Stand einzutragen. Ab ${v.stundenVorlauf} h vorher gilt eine Stunden-Frist als fällig.") }
         item { Spacer(Modifier.height(8.dp)) }
         if (aktive.isEmpty()) item { Hinweis("Keine Fristen aktiv – über ⋯ → Bearbeiten einschalten.") }
         kartenGruppe(aktive.map { eintragVon(v, it, true) }) { e -> e.frist?.let { a.fristEdit = v to it } }
@@ -698,7 +735,7 @@ fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
                 }
                 Box(
                     Modifier.weight(1f).heightIn(min = 50.dp).clip(RoundedCornerShape(14.dp)).background(P.farben.fuellung).clickable {
-                        aktive.filter { it.abgegebenAm == null }.minByOrNull { it.naechste?.index ?: Int.MAX_VALUE }?.let { a.fristAbgabe = v to it }
+                        aktive.filter { it.abgegebenAm == null }.minByOrNull { v.sortIndex(it) }?.let { a.fristAbgabe = v to it }
                     },
                     contentAlignment = Alignment.Center
                 ) { Text("Abgegeben …", color = P.farben.akzent, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
