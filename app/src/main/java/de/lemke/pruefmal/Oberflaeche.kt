@@ -83,10 +83,11 @@ fun eintragVon(f: Feuerloescher, mitOrt: Boolean = true): Eintrag =
 fun eintragVon(v: Fahrzeug, fr: Frist, imFahrzeug: Boolean): Eintrag =
     Eintrag("v-${v.id}-${fr.id}", EintragArt.FRIST,
         if (imFahrzeug) fristName(fr.id) else "${fristName(fr.id)} · ${v.name}",
-        if (imFahrzeug) Frist.intervallText(fr.intervall) else listOf(v.kennzeichen, v.lagerort).filter { it.isNotEmpty() }.joinToString(" · "),
+        if (imFahrzeug) (if (v.zaehltStunden(fr)) fr.stundenIntervall?.let { "alle $it h" } ?: "nach Stunden – Intervall fehlt" else Frist.intervallText(fr.intervall))
+        else listOf(v.kennzeichen, v.lagerort).filter { it.isNotEmpty() }.joinToString(" · "),
         fr.naechste, v.status(fr), marke(fr.abgegebenAm, fr.eingesteuertAm), fahrzeug = v, frist = fr,
-        stunden = if (v.zaehltStunden(fr)) stundenText(fr.naechsteStunden) else null,
-        rest = if (v.zaehltStunden(fr)) restText(v.restStunden(fr)) else null,
+        stunden = if (v.zaehltStunden(fr)) stundenZeile(v, fr) else null,
+        rest = if (v.zaehltStunden(fr)) stundenRest(v, fr) else null,
         sortIndex = v.sortIndex(fr))
 
 fun dringendste(v: Fahrzeug): Frist? = v.fristen.filter { it.aktiv && v.sortIndex(it) != Int.MAX_VALUE }.minByOrNull { v.sortIndex(it) }
@@ -98,8 +99,8 @@ fun eintragVon(v: Fahrzeug, mitOrt: Boolean = true): Eintrag {
     return Eintrag("fz-${v.id}", EintragArt.FAHRZEUG, v.anzeigeName, unter, w?.naechste,
         w?.let { v.status(it) } ?: Status.KEIN_DATUM,
         marke(aktive.mapNotNull { it.abgegebenAm }.maxOrNull(), aktive.mapNotNull { it.eingesteuertAm }.maxOrNull()), fahrzeug = v,
-        stunden = w?.takeIf { v.zaehltStunden(it) }?.let { stundenText(it.naechsteStunden) },
-        rest = w?.takeIf { v.zaehltStunden(it) }?.let { restText(v.restStunden(it)) },
+        stunden = w?.takeIf { v.zaehltStunden(it) }?.let { stundenZeile(v, it) },
+        rest = w?.takeIf { v.zaehltStunden(it) }?.let { stundenRest(v, it) },
         sortIndex = w?.let { v.sortIndex(it) })
 }
 
@@ -140,6 +141,17 @@ fun Daten.bestand(b: Bereich, ort: String, suche: String, sort: KalSortierung = 
         Bereich.FAHRZEUGE -> fahrzeuge.filter { (ort.isEmpty() || it.lagerort == ort) && passt(listOf(it.name, it.kennzeichen, it.bemerkung)) }
             .map { eintragVon(it, mitOrt) }.sortedWith(nachMonat)
     }
+}
+
+/** obere Zeile rechts: „bei 1.250 h“ – oder was noch fehlt */
+fun stundenZeile(v: Fahrzeug, fr: Frist): String =
+    fr.naechsteStunden?.let { "bei ${stundenText(it)}" } ?: fr.stundenIntervall?.let { "alle $it h" } ?: "Intervall fehlt"
+
+/** untere Zeile rechts: „noch 80 h“ / „12 h drüber“ – oder was einzutragen ist */
+fun stundenRest(v: Fahrzeug, fr: Frist): String = when {
+    fr.naechsteStunden == null -> "letzte Prüfung eintragen"
+    v.stundenStand == null -> "Zählerstand fehlt"
+    else -> restText(v.restStunden(fr))
 }
 
 fun monatText(m: YM?): String = m?.let { "%02d/%04d".format(it.month, it.year) } ?: "–"
@@ -344,7 +356,7 @@ fun EintragInhalt(e: Eintrag, pfeil: Boolean = false) {
         }
         Spacer(Modifier.width(6.dp))
         Column(horizontalAlignment = Alignment.End) {
-            Text(e.stunden?.let { "bei $it" } ?: monatText(e.monat), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(e.stunden ?: monatText(e.monat), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(if (e.status == Status.ABGEGEBEN) "abgegeben" else (e.rest ?: relativText(e.monat)), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 color = if (e.status == Status.OK || e.status == Status.KEIN_DATUM) MaterialTheme.colorScheme.onSurfaceVariant else punktFarbe(e.status))
         }
