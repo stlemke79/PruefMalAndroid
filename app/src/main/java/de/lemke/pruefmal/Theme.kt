@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -14,6 +16,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -167,14 +170,14 @@ fun Karte(modifier: Modifier = Modifier, inhalt: @Composable ColumnScope.() -> U
 
 /** Einheitliche Symbole: jeder Bereich hat überall DASSELBE Icon (entspricht iOS „Symbol“) */
 object Symbole {
-    val kalmat get() = androidx.compose.material.icons.Icons.Filled.Speed
-    val fahrzeug get() = androidx.compose.material.icons.Icons.Filled.LocalShipping
-    val feuer get() = androidx.compose.material.icons.Icons.Filled.LocalFireDepartment
-    val pruefung get() = androidx.compose.material.icons.Icons.Filled.Checklist
-    val uebersicht get() = androidx.compose.material.icons.Icons.Filled.CheckBox
-    val bestand get() = androidx.compose.material.icons.Icons.Filled.Inventory2
-    val standorte get() = androidx.compose.material.icons.Icons.Filled.Place
-    val einstellungen get() = androidx.compose.material.icons.Icons.Filled.Tune
+    val kalmat: ImageVector get() = Icons.Filled.Speed
+    val fahrzeug: ImageVector get() = Icons.Filled.LocalShipping
+    val feuer: ImageVector get() = Icons.Filled.LocalFireDepartment
+    val pruefung: ImageVector get() = Icons.Filled.Checklist
+    val uebersicht: ImageVector get() = Icons.Filled.CheckBox
+    val bestand: ImageVector get() = Icons.Filled.Inventory2
+    val standorte: ImageVector get() = Icons.Filled.Place
+    val einstellungen: ImageVector get() = Icons.Filled.Tune
 }
 
 /** Getönter Plaketten-Hintergrund je Status */
