@@ -501,4 +501,4 @@ fun stundenLesen(text: String): Double? {
 }
 
 /** alle Einträge, die ein Foto haben können */
-val Daten.fotoIds: List<String> get() = geraete.map { it.id } + feuerloescher.map { it.id } + pruefungen.map { it.id }
+val Daten.fotoIds: List<String> get() = geraete.map { it.id } + feuerloescher.map { it.id } + pruefungen.map { it.id } + fahrzeuge.map { it.id }

@@ -39,10 +39,10 @@ data class Palette(
 
 // Design 2.0 „Stahl“: Akzent = Stahlblau; „In Ordnung“ = eigenes Grün; Feld „stahlblau“ = Abgegeben-Farbe (jetzt Violett)
 private val Hell = Palette(
-    akzent = Color(0xFF2F5D8C), ocker = Color(0xFF9A6400), ziegelrot = Color(0xFFB3261E),
+    akzent = Color(0xFF2F5D8C), ocker = Color(0xFF8C5B00), ziegelrot = Color(0xFFB3261E),
     stahlblau = Color(0xFF5B4FA8), grau = Color(0xFF5B6775),
     hintergrund = Color(0xFFEEF1F5), karte = Color(0xFFFFFFFF), rand = Color(0xFFE3E7EC),
-    gruen = Color(0xFF2E7D4F), fuellung = Color(0xFFDFE5EC), aufAkzent = Color.White
+    gruen = Color(0xFF2A7449), fuellung = Color(0xFFDFE5EC), aufAkzent = Color.White
 )
 private val Dunkel = Palette(
     akzent = Color(0xFF7FA8D6), ocker = Color(0xFFF2B544), ziegelrot = Color(0xFFF0605A),

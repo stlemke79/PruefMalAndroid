@@ -549,6 +549,7 @@ fun FahrzeugEditor(start: Fahrzeug, onFertig: () -> Unit) {
         Feld("Name", fz.name, { fz = fz.copy(name = it) })
         Feld("Kennzeichen", fz.kennzeichen, { fz = fz.copy(kennzeichen = it) })
         Feld("Bemerkungen", fz.bemerkung, { fz = fz.copy(bemerkung = it) }, mehrzeilig = true)
+        FotoAbschnitt(start.id)
         Abschnitt("Zähler")
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text("Betriebsstunden", modifier = Modifier.weight(1f))

@@ -25,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -518,8 +519,16 @@ fun Plakette(text: String, status: Status, onClick: (() -> Unit)? = null) {
 
 @Composable
 fun EintragInhalt(e: Eintrag, pfeil: Boolean = false) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    val fotoId = e.geraet?.id ?: e.feuer?.id ?: e.pruefung?.id ?: e.fahrzeug?.id
+    val vorschau = remember(fotoId, store.fotoVersion) { fotoId?.let { Fotos.vorschau(ctx, it) } }
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        SymbolKachel(e.art.symbol, e.status)
+        if (vorschau != null) {
+            // Foto statt Symbol, wenn eins hinterlegt ist
+            androidx.compose.foundation.Image(vorschau.asImageBitmap(), null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
+        } else SymbolKachel(e.art.symbol, e.status)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(e.titel, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -940,6 +949,12 @@ fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
                     }
                 }
             }
+        }
+        item {
+            val bild = remember(v.id, store.fotoVersion) { Fotos.laden(ctx, v.id, 1200) }
+            if (bild != null) androidx.compose.foundation.Image(bild.asImageBitmap(), "Foto ${v.name}",
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.padding(top = 8.dp).fillMaxWidth().height(220.dp).clip(RoundedCornerShape(14.dp)).clickable { a.fahrzeugEdit = v })
         }
         if (v.bemerkung.isNotEmpty()) item { Text(v.bemerkung, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)) }
         if (aktive.isNotEmpty()) item {
