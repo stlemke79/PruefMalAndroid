@@ -875,3 +875,44 @@ fun ExportDialog(startOrt: String, onFertig: () -> Unit) {
         dismissButton = { TextButton(onClick = onFertig) { Text("Abbrechen") } }
     )
 }
+
+// MARK: Einstellungen → Sicherheit (App-Sperre)
+
+@Composable
+fun SperreDialog(onFertig: () -> Unit) {
+    val ctx = LocalContext.current
+    var an by remember { mutableStateOf(Sperre.an(ctx)) }
+    var minuten by remember { mutableStateOf(Sperre.minuten(ctx)) }
+    val gesichert = remember { Sperre.geraetGesichert(ctx) }
+    val stufen = listOf(0 to "Sofort", 1 to "Nach 1 Minute", 5 to "Nach 5 Minuten", 15 to "Nach 15 Minuten")
+    AlertDialog(
+        onDismissRequest = onFertig,
+        title = { Text("App-Sperre") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth().clickable { an = !an }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Mit Fingerabdruck / PIN schützen", modifier = Modifier.weight(1f))
+                    Switch(an, { an = it })
+                }
+                if (an) {
+                    Text("Sperren, wenn die App im Hintergrund war:", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
+                    stufen.forEach { (m, t) ->
+                        Row(Modifier.fillMaxWidth().clickable { minuten = m }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(minuten == m, { minuten = m })
+                            Text(t)
+                        }
+                    }
+                }
+                Text(
+                    if (gesichert) "Entsperrt wird mit Fingerabdruck, Gesicht oder der PIN/dem Muster dieses Geräts. Beim Öffnen der App wird immer gefragt. Gilt nur für dieses Gerät."
+                    else "Auf diesem Gerät ist keine Bildschirmsperre eingerichtet – die App-Sperre greift erst, wenn du in den Android-Einstellungen eine PIN, ein Muster oder ein Passwort festlegst.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (gesichert) MaterialTheme.colorScheme.onSurfaceVariant else P.farben.ziegelrot,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { Sperre.setzen(ctx, an, minuten); onFertig() }) { Text("Sichern") } },
+        dismissButton = { TextButton(onClick = onFertig) { Text("Abbrechen") } }
+    )
+}

@@ -49,7 +49,24 @@ class MainActivity : ComponentActivity() {
         // Einplanen darf den Start nie verhindern
         try { Erinnerungen.einplanen(this) } catch (e: Exception) { android.util.Log.e("PruefMal", "Erinnerungen einplanen", e) }
         try { Backup.einplanen(this) } catch (e: Exception) { android.util.Log.e("PruefMal", "Backup einplanen", e) }
-        setContent { App() }
+        Sperre.einrichten(this)
+        // gesperrt: App-Inhalt (inkl. offener Dialoge) wird nicht gezeigt
+        setContent {
+            if (Sperre.gesperrt) {
+                val d = getSharedPreferences("ui", MODE_PRIVATE).getString("darstellung", "system") ?: "system"
+                PruefMalTheme(d) { SperrAnsicht { Sperre.entsperren(this) } }
+            } else App()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Sperre.imVordergrund(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) Sperre.inHintergrund()
     }
 
     override fun onResume() {
@@ -369,6 +386,7 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
     var backupOffen by remember { mutableStateOf(false) }
     var kalenderOffen by remember { mutableStateOf(false) }
     var erinnerungOffen by remember { mutableStateOf(false) }
+    var sperreOffen by remember { mutableStateOf(false) }
     var fzExport by remember { mutableStateOf(false) }
     var exportMenue by remember { mutableStateOf(false) }
     var ortLoeschen by remember { mutableStateOf<String?>(null) }
@@ -432,6 +450,9 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
             }
             Zeile("Fahrzeuge exportieren", trenner = false) { fzExport = true }
         }
+        Gruppe("Sicherheit") {
+            Zeile("App-Sperre", Sperre.zusammenfassung(ctx), trenner = false) { sperreOffen = true }
+        }
         Gruppe("Erinnerungen") {
             Zeile("Wann erinnern", Erinnerungen.einstellung.zusammenfassung) { erinnerungOffen = true }
             Zeile("Mitteilungen", if (Erinnerungen.darf(ctx)) "erlaubt" else "aus – erlauben") {
@@ -469,6 +490,7 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
     if (syncOffen) SyncDialog { syncOffen = false }
     if (backupOffen) BackupDialog { backupOffen = false }
     if (erinnerungOffen) ErinnerungDialog { erinnerungOffen = false }
+    if (sperreOffen) SperreDialog { sperreOffen = false }
     if (exportMenue) ExportDialog(ort) { exportMenue = false }
     if (kalenderOffen) KalenderDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { kalenderOffen = false }
     if (fzExport) FahrzeugExportDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { tab, pdf ->
