@@ -201,6 +201,12 @@ object Export {
         return f
     }
 
+    fun xlsx(ctx: Context, t: ExportTabelle): File {
+        val f = ziel(ctx, t.dateiname, "xlsx")
+        Excel.schreiben(f, t)
+        return f
+    }
+
     fun pdf(ctx: Context, t: ExportTabelle): File {
         val doc = PdfDocument()
         val breite = 842
@@ -323,6 +329,7 @@ object Export {
         val mime = when (f.extension) {
             "pdf" -> "application/pdf"
             "csv" -> "text/csv"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             "ics" -> "text/calendar"
             else -> "*/*"
         }

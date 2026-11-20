@@ -422,23 +422,9 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
             if (store.letzterImportAnzahl > 0) Zeile("Letzten Import rückgängig (${store.letzterImportAnzahl})", rot = true) {
                 store.importRueckgaengig(); a.meldung("Letzter Import wurde entfernt")
             }
-            Box {
-                Zeile("Exportieren", "CSV, PDF") { exportMenue = true }
-                DropdownMenu(exportMenue, { exportMenue = false }) {
-                    @Composable
-                    fun P(t: String, f: () -> Unit) = DropdownMenuItem(text = { Text(t) }, onClick = { exportMenue = false; f() })
-                    P("Kal-Mat als PDF ($ortName)") { teilen(Export.kalmat(ortName, d.geraete.filter { imOrt(it.lagerort) }), true) }
-                    P("Kal-Mat als CSV") { teilen(Export.kalmat(ortName, d.geraete.filter { imOrt(it.lagerort) }), false) }
-                    P("Feuerlöscher als PDF") { teilen(Export.feuer(ortName, d.feuerloescher.filter { imOrt(it.lagerort) }), true) }
-                    P("Feuerlöscher als CSV") { teilen(Export.feuer(ortName, d.feuerloescher.filter { imOrt(it.lagerort) }), false) }
-                    P("Sonstige Prüfungen als PDF") { teilen(Export.pruefungen(ortName, d.pruefungen.filter { imOrt(it.lagerort) }), true) }
-                    P("Sonstige Prüfungen als CSV") { teilen(Export.pruefungen(ortName, d.pruefungen.filter { imOrt(it.lagerort) }), false) }
-                    P("Prüfplan als PDF") { teilen(Export.plan("$ortName - Prüfplan", d.termine(ort.ifEmpty { null })), true) }
-                    P("Standorte als PDF") { teilen(Export.standorte(ortName, d.fahrzeuge.filter { imOrt(it.lagerort) }), true) }
-                    P("Termine als .ics (Outlook)") {
-                        thread { val f = Export.ics(ctx, d.termine(null)); haupt.post { Export.teilen(ctx, f) } }
-                    }
-                }
+            Zeile("Exportieren", "Excel, PDF, CSV") { exportMenue = true }
+            Zeile("Termine für Outlook", ".ics") {
+                thread { val f = Export.ics(ctx, d.termine(null)); haupt.post { Export.teilen(ctx, f) } }
             }
             Zeile("Fahrzeuge exportieren", trenner = false) { fzExport = true }
         }
@@ -479,6 +465,7 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
     if (syncOffen) SyncDialog { syncOffen = false }
     if (backupOffen) BackupDialog { backupOffen = false }
     if (erinnerungOffen) ErinnerungDialog { erinnerungOffen = false }
+    if (exportMenue) ExportDialog(ort) { exportMenue = false }
     if (kalenderOffen) KalenderDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { kalenderOffen = false }
     if (fzExport) FahrzeugExportDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { tab, pdf ->
         fzExport = false

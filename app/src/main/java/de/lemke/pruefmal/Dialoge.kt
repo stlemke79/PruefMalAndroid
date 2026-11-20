@@ -791,3 +791,86 @@ fun ErinnerungDialog(onFertig: () -> Unit) {
         dismissButton = { TextButton(onClick = onFertig) { Text("Abbrechen") } }
     )
 }
+
+// MARK: Exportieren – erst Lagerort, dann Inhalt, dann Format
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExportDialog(startOrt: String, onFertig: () -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    val a = LokaleAktionen.current
+    val d = store.daten
+    var ort by remember { mutableStateOf(startOrt) }
+    var inhalt by remember { mutableStateOf(0) }
+    var format by remember { mutableStateOf(0) }   // 0 Excel · 1 PDF · 2 CSV
+    val inhalte = listOf("Kal-Mat", "Feuerlöscher", "Sonstige Prüfungen", "Fahrzeuge", "Prüfplan", "Standorte")
+    val formate = listOf("Excel", "PDF", "CSV")
+
+    fun tabelle(): ExportTabelle {
+        val name = ort.ifEmpty { "Alle Lagerorte" }
+        fun imOrt(o: String) = ort.isEmpty() || o == ort
+        return when (inhalt) {
+            0 -> Export.kalmat(name, d.geraete.filter { imOrt(it.lagerort) })
+            1 -> Export.feuer(name, d.feuerloescher.filter { imOrt(it.lagerort) })
+            2 -> Export.pruefungen(name, d.pruefungen.filter { imOrt(it.lagerort) })
+            3 -> Export.fahrzeuge("$name – Fahrzeuge", d.fahrzeuge.filter { imOrt(it.lagerort) })
+            4 -> Export.plan("$name - Prüfplan", d.termine(ort.ifEmpty { null }))
+            else -> Export.standorte(name, d.fahrzeuge.filter { imOrt(it.lagerort) })
+        }
+    }
+
+    @Composable
+    fun Wahl(text: String, an: Boolean, klick: () -> Unit) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = klick).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(an, klick)
+            Text(text)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onFertig,
+        title = { Text("Exportieren") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Lagerort", style = MaterialTheme.typography.labelLarge)
+                Wahl("Alle Lagerorte", ort.isEmpty()) { ort = "" }
+                d.lagerorte.forEach { o -> Wahl(o, ort == o) { ort = o } }
+                Text("Inhalt", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
+                inhalte.forEachIndexed { i, t -> Wahl(t, inhalt == i) { inhalt = i } }
+                Text("Format", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    formate.forEachIndexed { i, t -> FilterChip(format == i, { format = i }, label = { Text(t) }) }
+                }
+                Text(
+                    when (format) {
+                        0 -> "Excel-Datei (.xlsx): Kopfzeile fixiert, mit Filter, überfällig rosa, abgegeben gelb, Querformat auf eine Seitenbreite."
+                        1 -> "PDF im Querformat, wie die bisherige Liste."
+                        else -> "CSV mit Semikolon – für den Import in andere Programme."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val t = tabelle()
+                val f = format
+                onFertig()
+                kotlin.concurrent.thread {
+                    try {
+                        val datei = when (f) {
+                            0 -> Export.xlsx(ctx, t)
+                            1 -> Export.pdf(ctx, t)
+                            else -> Export.csv(ctx, t)
+                        }
+                        android.os.Handler(android.os.Looper.getMainLooper()).post { Export.teilen(ctx, datei) }
+                    } catch (e: Exception) {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post { a.meldung("Export fehlgeschlagen") }
+                    }
+                }
+            }) { Text("Exportieren", fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onClick = onFertig) { Text("Abbrechen") } }
+    )
+}
