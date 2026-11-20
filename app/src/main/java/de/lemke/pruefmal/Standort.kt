@@ -210,19 +210,23 @@ fun StandorteAnsicht(
     fun mail(fahrzeuge: List<Fahrzeug>) {
         fun zeile(f: Fahrzeug): String {
             val s = f.standort
-            val name = (if (f.kennzeichen.isEmpty()) f.name else "${f.kennzeichen} · ${f.name}") + " (${f.lagerort})"
-            if (s.amLagerort) return "• $name: am Lagerort"
-            var z = "• $name: ${s.ort}, abgegeben ${s.seit?.let { fmtDatum(it) } ?: ""} zur ${s.fristen.joinToString("/")}"
+            val name = (if (f.kennzeichen.isEmpty()) f.name else "${f.kennzeichen} · ${f.name}") + " (Lagerort ${f.lagerort})"
+            if (s.amLagerort) return "• $name\n   Standort: am Lagerort"
+            var z = "• $name\n   Standort: ${s.ort}"
+            z += "\n   Abgegeben am ${s.seit?.let { fmtDatum(it) } ?: "–"} zur ${s.fristen.joinToString(", ")}"
             if (s.lat != null && s.lon != null) z += "\n   Karte: ${Geo.kartenLink(s.lat, s.lon)}"
             return z
         }
         val betreff = if (fahrzeuge.size == 1) {
             val f = fahrzeuge.first(); val s = f.standort
             val n = if (f.kennzeichen.isEmpty()) f.name else "${f.kennzeichen} ${f.name}"
-            if (s.amLagerort) "$n – am Lagerort ${f.lagerort}" else "$n – zur ${s.fristen.joinToString("/")} abgegeben"
-        } else "Fahrzeug-Standorte ${if (alleOrte) "alle Lagerorte" else ort} – Stand ${fmtDatum(System.currentTimeMillis())}"
-        val text = (listOf("Moin,", "", if (fahrzeuge.size == 1) "aktueller Standort:" else "aktuelle Standorte der Fahrzeuge:", "") +
-            fahrzeuge.map(::zeile) + listOf("", "Gesendet aus PrüfMal")).joinToString("\n")
+            "Standortmeldung $n – " + if (s.amLagerort) "am Lagerort ${f.lagerort}" else "abgegeben zur ${s.fristen.joinToString(", ")}"
+        } else "Standortmeldung Fahrzeuge ${if (alleOrte) "alle Lagerorte" else ort} – Stand ${fmtDatum(System.currentTimeMillis())}"
+        // förmlich – geht an den Zugführer; Signatur kommt aus der Mail-App
+        val text = (listOf("Guten Tag,", "",
+            if (fahrzeuge.size == 1) "hiermit melde ich den aktuellen Standort des Fahrzeugs:" else "hiermit melde ich die aktuellen Standorte der Fahrzeuge:", "",
+            fahrzeuge.joinToString("\n\n", transform = ::zeile),
+            "", "Für Rückfragen stehe ich gern zur Verfügung.", "", "Mit freundlichen Grüßen")).joinToString("\n")
         val an = empfaenger.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
         val uri = Uri.parse("mailto:" + an.joinToString(",") + "?subject=" + Uri.encode(betreff) + "&body=" + Uri.encode(text))
         val i = Intent(Intent.ACTION_SENDTO, uri).apply {
