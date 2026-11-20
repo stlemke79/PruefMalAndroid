@@ -282,9 +282,13 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
         "pruefungen" -> d.pruefungen.count { (o == null || it.lagerort == o) && it.istFaellig }
         else -> 0
     }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Faltgeräte / kleine Tablets: unter 1100 dp keine dritte Spalte – Detail ersetzt dann die Liste
+    val dreiSpalten = maxWidth >= 1100.dp
+    val leiste = if (maxWidth >= 1000.dp) 270.dp else 230.dp
     Row(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(
-            Modifier.width(270.dp).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface)
+            Modifier.width(leiste).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface)
                 .border(1.dp, P.farben.rand, RoundedCornerShape(26.dp)).padding(horizontal = 14.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -316,14 +320,15 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
             }
         }
         val offen = a.fahrzeugOffen
-        val karteRechts = seite == "standorte" && offen == null
-        Box(if (offen != null || karteRechts) Modifier.width(440.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
+        val karteRechts = seite == "standorte" && offen == null && dreiSpalten
+        val nurDetail = offen != null && !dreiSpalten
+        if (!nurDetail) Box(if (offen != null || karteRechts) Modifier.width(440.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
             when (seite) {
                 "kalmat" -> BestandSeite(ort, onOrt, Bereich.KALMAT)
                 "fahrzeuge" -> BestandSeite(ort, onOrt, Bereich.FAHRZEUGE)
                 "feuer" -> BestandSeite(ort, onOrt, Bereich.FEUER)
                 "pruefungen" -> BestandSeite(ort, onOrt, Bereich.PRUEFUNGEN)
-                "standorte" -> StandorteAnsicht(ort, mitAuswahl = false, kopf = { GrosserTitel("Standorte") }, karteZeigen = false,
+                "standorte" -> StandorteAnsicht(ort, mitAuswahl = false, kopf = { GrosserTitel("Standorte") }, karteZeigen = !dreiSpalten,
                     antippen = { fz -> a.fahrzeugOffen = null; a.kartenFokus = fz.id + "|" + System.nanoTime() }) { fz -> a.fahrzeugOffen = fz.id }
                 "einstellungen" -> einstellungen()
                 else -> UebersichtSeite(ort, onOrt)
@@ -341,6 +346,7 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
                 else StandortKarte(pins, a.kartenFokus, Modifier.fillMaxSize())
             }
         }
+    }
     }
 }
 
