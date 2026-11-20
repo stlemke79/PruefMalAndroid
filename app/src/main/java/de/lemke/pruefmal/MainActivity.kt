@@ -162,6 +162,7 @@ fun App() {
                 val v = d.fahrzeuge.firstOrNull { it.id == e.first.id } ?: e.first
                 FahrzeugAbgabeDialog(v, e.second) { a.fristAbgabe = null }
             }
+            a.fristenBogen?.let { z -> key(z.fahrzeug.id + z.modus) { FristenBogenDialog(z) { a.fristenBogen = null } } }
             a.kalAbgabe?.let { g -> AbgabeDialog({ o -> a.kalAbgeben(g, o); a.kalAbgabe = null }, { a.kalAbgabe = null }) }
             a.feuerAbgabe?.let { f -> AbgabeDialog({ o -> a.feuerAbgabeSichern(f, o); a.feuerAbgabe = null }, { a.feuerAbgabe = null }) }
             a.neuesFahrzeugOrt?.let { o ->

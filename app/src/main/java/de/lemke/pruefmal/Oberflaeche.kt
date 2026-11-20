@@ -286,7 +286,9 @@ class Aktionen(private val store: Store) {
     var loeschenPruefung by mutableStateOf<Pruefung?>(null)
     var fahrzeugEdit by mutableStateOf<Fahrzeug?>(null)
     var fristEdit by mutableStateOf<Pair<Fahrzeug, Frist>?>(null)
-    var fristAbgabe by mutableStateOf<Pair<Fahrzeug, Frist>?>(null)
+    /** Abgabe-Bogen; Frist = null → vom Fahrzeug aus (Vorauswahl: eingesteuerte Fristen) */
+    var fristAbgabe by mutableStateOf<Pair<Fahrzeug, Frist?>?>(null)
+    var fristenBogen by mutableStateOf<FristenBogenZiel?>(null)
     var kalAbgabe by mutableStateOf<Geraet?>(null)
     var feuerAbgabe by mutableStateOf<Feuerloescher?>(null)
     var neuesFahrzeugOrt by mutableStateOf<String?>(null)
@@ -328,7 +330,14 @@ class Aktionen(private val store: Store) {
 
     fun label2(e: Eintrag) = when (e.art) {
         EintragArt.KALMAT, EintragArt.FEUER, EintragArt.PRUEFUNG -> "Prüfdatum"
-        else -> "Abgegeben"
+        else -> if (hatAbgabe(e)) "Erledigt" else "Abgegeben"
+    }
+
+    /** Fahrzeug/Frist ist (teilweise) abgegeben → zweite Aktion = „Erledigt“ */
+    fun hatAbgabe(e: Eintrag) = when (e.art) {
+        EintragArt.FRIST -> e.frist?.abgegebenAm != null
+        EintragArt.FAHRZEUG -> e.fahrzeug?.fristen?.any { it.aktiv && it.abgegebenAm != null } == true
+        else -> false
     }
 
     /** Antippen: Kal-Mat/Feuerlöscher → Editor, Frist/Fahrzeug → Fahrzeugseite */
@@ -347,7 +356,7 @@ class Aktionen(private val store: Store) {
             EintragArt.FEUER -> e.feuer?.let { geprueft(it) }
             EintragArt.PRUEFUNG -> e.pruefung?.let { pruefungGeprueft(it) }
             EintragArt.FRIST -> { val v = e.fahrzeug; val fr = e.frist; if (v != null && fr != null) einsteuern(v, fr) }
-            EintragArt.FAHRZEUG -> e.fahrzeug?.let { v -> dringendste(v)?.let { einsteuern(v, it) } }
+            EintragArt.FAHRZEUG -> e.fahrzeug?.let { v -> fristenBogen = FristenBogenZiel(v, BogenModus.EINSTEUERN) }
         }
     }
 
@@ -358,8 +367,7 @@ class Aktionen(private val store: Store) {
             EintragArt.PRUEFUNG -> e.pruefung?.let { pruefungEdit = it to false }
             EintragArt.FRIST -> { val v = e.fahrzeug; val fr = e.frist; if (v != null && fr != null) abgeben(v, fr) }
             EintragArt.FAHRZEUG -> e.fahrzeug?.let { v ->
-                val fr = v.fristen.filter { it.aktiv && it.abgegebenAm == null && v.sortIndex(it) != Int.MAX_VALUE }.minByOrNull { v.sortIndex(it) } ?: dringendste(v)
-                if (fr != null) abgeben(v, fr)
+                if (hatAbgabe(e)) { fristenBogen = FristenBogenZiel(v, BogenModus.ERLEDIGT) } else { fristAbgabe = v to null }
             }
         }
     }
@@ -460,10 +468,9 @@ class Aktionen(private val store: Store) {
     }
 
     fun abgeben(v: Fahrzeug, fr: Frist) {
-        if (fr.abgegebenAm != null) {
-            fristAendern(v, fr, fr.copy(abgegebenAm = null, abgabeOrt = ""))
-            meldung("Abgabe aufgehoben: ${fristName(fr.id)} · ${v.name}")
-        } else fristAbgabe = v to fr
+        // zurück → gleich als erledigt eintragen (Bogen mit dieser Frist vorausgewählt)
+        if (fr.abgegebenAm != null) fristenBogen = FristenBogenZiel(v, BogenModus.ERLEDIGT, fr.id)
+        else fristAbgabe = v to fr
     }
 }
 
@@ -616,14 +623,15 @@ private fun EintragMenue(e: Eintrag, zu: () -> Unit) {
             val v = e.fahrzeug; val fr = e.frist
             if (v != null && fr != null) {
                 punkt(if (fr.eingesteuertAm != null) "Einsteuerung aufheben" else "Eingesteuert") { a.einsteuern(v, fr) }
-                punkt(if (fr.abgegebenAm != null) "Abgabe aufheben" else "Abgegeben …") { a.abgeben(v, fr) }
+                punkt(if (fr.abgegebenAm != null) "Erledigt …" else "Abgegeben …") { a.abgeben(v, fr) }
                 punkt("Prüfdatum ändern") { a.fristEdit = v to fr }
                 punkt("Fahrzeug öffnen") { a.fahrzeugOffen = v.id }
             }
         }
         EintragArt.FAHRZEUG -> e.fahrzeug?.let { v ->
-            punkt("Eingesteuert …") { a.aktion1(e) }
-            punkt("Abgegeben …") { a.aktion2(e) }
+            punkt("Eingesteuert …") { a.fristenBogen = FristenBogenZiel(v, BogenModus.EINSTEUERN) }
+            punkt("Abgegeben …") { a.fristAbgabe = v to null }
+            punkt("Erledigt …") { a.fristenBogen = FristenBogenZiel(v, BogenModus.ERLEDIGT) }
             punkt("Fristen öffnen") { a.fahrzeugOffen = v.id }
             punkt("Fahrzeug bearbeiten") { a.fahrzeugEdit = v }
             punkt("Löschen", true) { a.loeschenFahrzeug = v }
@@ -926,7 +934,6 @@ fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
     val aktive = v.fristen.filter { it.aktiv }
     val st = v.standort
     var menue by remember { mutableStateOf(false) }
-    var einMenue by remember { mutableStateOf(false) }
 
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp)) {
         if (onZurueck != null) item {
@@ -989,26 +996,23 @@ fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
         kartenGruppe(aktive.map { eintragVon(v, it, true) }) { e -> e.frist?.let { a.fristEdit = v to it } }
         item { Hinweis("Eine höhere F-Frist schließt die kleineren ein (F5 → F4 … F1). Antippen ändert das Prüfdatum.") }
         item {
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) {
-                    Box(
-                        Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(RoundedCornerShape(50)).background(P.farben.akzent).clickable { einMenue = true },
-                        contentAlignment = Alignment.Center
-                    ) { Text("Eingesteuert", color = P.farben.aufAkzent, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
-                    DropdownMenu(einMenue, { einMenue = false }) {
-                        aktive.forEach { fr ->
-                            DropdownMenuItem(text = { Text(fristName(fr.id)) }, leadingIcon = { if (fr.eingesteuertAm != null) Icon(Icons.Filled.Check, null) },
-                                onClick = { einMenue = false; a.einsteuern(v, fr) })
-                        }
-                    }
+            // Fristen gesammelt: F-Stufe (inkl. kleinerer) + DGUV3/UVV/SP/CO einzeln
+            Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FahrzeugKnopf("Erledigt …", true, Modifier.fillMaxWidth()) { a.fristenBogen = FristenBogenZiel(v, BogenModus.ERLEDIGT) }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FahrzeugKnopf("Eingesteuert …", false, Modifier.weight(1f)) { a.fristenBogen = FristenBogenZiel(v, BogenModus.EINSTEUERN) }
+                    FahrzeugKnopf("Abgegeben …", false, Modifier.weight(1f)) { a.fristAbgabe = v to null }
                 }
-                Box(
-                    Modifier.weight(1f).heightIn(min = 50.dp).clip(RoundedCornerShape(50)).background(P.farben.fuellung).clickable {
-                        aktive.filter { it.abgegebenAm == null }.minByOrNull { v.sortIndex(it) }?.let { a.fristAbgabe = v to it }
-                    },
-                    contentAlignment = Alignment.Center
-                ) { Text("Abgegeben …", color = P.farben.akzent, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
             }
         }
     }
+}
+
+/** Kapsel-Knopf auf der Fahrzeug-Seite */
+@Composable
+private fun FahrzeugKnopf(text: String, gefuellt: Boolean, mod: Modifier, klick: () -> Unit) {
+    Box(
+        mod.heightIn(min = 50.dp).clip(RoundedCornerShape(50)).background(if (gefuellt) P.farben.akzent else P.farben.fuellung).clickable(onClick = klick),
+        contentAlignment = Alignment.Center
+    ) { Text(text, color = if (gefuellt) P.farben.aufAkzent else P.farben.akzent, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
 }

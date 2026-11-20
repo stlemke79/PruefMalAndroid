@@ -95,7 +95,7 @@ object Geo {
 // MARK: Abgabe eines Fahrzeugs – Ort einmal für mehrere Fristen
 
 @Composable
-fun FahrzeugAbgabeDialog(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
+fun FahrzeugAbgabeDialog(fz: Fahrzeug, start: Frist?, onFertig: () -> Unit) {
     val ctx = LocalContext.current
     val store = remember { Store.get(ctx) }
     var ort by remember { mutableStateOf("") }
@@ -103,8 +103,8 @@ fun FahrzeugAbgabeDialog(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
     var koord by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var sucht by remember { mutableStateOf(false) }
     var hinweis by remember { mutableStateOf<String?>(null) }
-    var auswahl by remember { mutableStateOf(setOf<String>()) }
-    val andere = fz.fristen.filter { it.aktiv && it.abgegebenAm == null && it.id != start.id }
+    // Was wird abgegeben? Vorauswahl: diese Frist bzw. die eingesteuerten
+    var wahl by remember { mutableStateOf(FristenWahl.aus(fz, start?.id) { it.eingesteuertAm != null && it.abgegebenAm == null }) }
 
     fun holen() {
         sucht = true
@@ -133,7 +133,7 @@ fun FahrzeugAbgabeDialog(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
             Geo.nachHaupt {
                 val jetzt = System.currentTimeMillis()
                 store.daten.fahrzeuge.firstOrNull { it.id == fz.id }?.fristen
-                    ?.filter { it.id == start.id || it.id in auswahl }
+                    ?.filter { it.id in wahl.ids(fz) }
                     ?.forEach { fr ->
                         store.fristSpeichern(fz.id, fr.copy(abgegebenAm = jetzt, abgabeOrt = text, abgabeLat = k?.first, abgabeLon = k?.second))
                     }
@@ -145,7 +145,7 @@ fun FahrzeugAbgabeDialog(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = { if (!sucht) onFertig() },
-        title = { Text("${start.id} abgegeben") },
+        title = { Text("Abgegeben – ${fz.name}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Wo wurde ${fz.name} abgegeben?", modifier = Modifier.padding(bottom = 8.dp))
@@ -168,21 +168,10 @@ fun FahrzeugAbgabeDialog(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
                 Text(hinweis ?: "Vor Ort: „Aktueller Standort“. Nachträglich: Stadt oder Adresse eintippen – die App sucht den Ort für die Karte.",
                     style = MaterialTheme.typography.bodySmall, color = if (hinweis != null) P.farben.ziegelrot else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp))
-                if (andere.isNotEmpty()) {
-                    Text("Gleichzeitig abgegeben", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
-                    andere.forEach { fr ->
-                        Row(Modifier.fillMaxWidth().clickable { auswahl = if (fr.id in auswahl) auswahl - fr.id else auswahl + fr.id },
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(fr.id in auswahl, { an -> auswahl = if (an) auswahl + fr.id else auswahl - fr.id })
-                            Text(fr.id, fontWeight = FontWeight.SemiBold)
-                            Text("  ${Frist.intervallText(fr.intervall)}", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+                FristenWahlAuswahl(fz, wahl) { wahl = it }
             }
         },
-        confirmButton = { TextButton(onClick = ::abgeben, enabled = !sucht) { Text("Abgeben", fontWeight = FontWeight.Bold) } },
+        confirmButton = { TextButton(onClick = ::abgeben, enabled = !sucht && !wahl.leer) { Text("Abgeben", fontWeight = FontWeight.Bold) } },
         dismissButton = { TextButton(onClick = onFertig, enabled = !sucht) { Text("Abbrechen") } }
     )
 }
