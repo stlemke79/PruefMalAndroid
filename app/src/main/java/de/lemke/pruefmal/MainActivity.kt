@@ -289,8 +289,10 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
     Row(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(
             Modifier.width(leiste).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, P.farben.rand, RoundedCornerShape(26.dp)).padding(horizontal = 14.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .border(1.dp, P.farben.rand, RoundedCornerShape(26.dp))
+                .verticalScroll(rememberScrollState())   // niedrige Fenster (Handy quer): Seitenleiste scrollbar
+                .padding(horizontal = 14.dp, vertical = if (maxHeight < 500.dp) 14.dp else 24.dp),
+            verticalArrangement = Arrangement.spacedBy(if (maxHeight < 500.dp) 8.dp else 14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(P.farben.akzent), contentAlignment = Alignment.Center) {
