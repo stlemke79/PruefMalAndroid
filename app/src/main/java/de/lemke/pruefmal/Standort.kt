@@ -226,7 +226,7 @@ fun StandorteAnsicht(
         val text = (listOf("Guten Tag,", "",
             if (fahrzeuge.size == 1) "hiermit melde ich den aktuellen Standort des Fahrzeugs:" else "hiermit melde ich die aktuellen Standorte der Fahrzeuge:", "",
             fahrzeuge.joinToString("\n\n", transform = ::zeile),
-            "", "Für Rückfragen stehe ich gern zur Verfügung.", "", "Mit freundlichen Grüßen")).joinToString("\n")
+            "", "Für Rückfragen stehe ich gern zur Verfügung.", "", "Mit kameradschaftlichem Gruß")).joinToString("\n")
         val an = empfaenger.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
         val uri = Uri.parse("mailto:" + an.joinToString(",") + "?subject=" + Uri.encode(betreff) + "&body=" + Uri.encode(text))
         val i = Intent(Intent.ACTION_SENDTO, uri).apply {
