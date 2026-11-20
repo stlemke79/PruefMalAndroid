@@ -385,8 +385,11 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(titel, fontSize = 16.sp, color = if (rot) P.farben.ziegelrot else MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                if (wert.isNotEmpty()) Text(wert, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Titel nie umbrechen; ein langer Wert wird rechts gekürzt
+                Text(titel, fontSize = 16.sp, color = if (rot) P.farben.ziegelrot else MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false)
+                Spacer(Modifier.width(12.dp))
+                Text(wert, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f))
                 if (onClick != null) Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (trenner) HorizontalDivider(color = P.farben.rand, modifier = Modifier.padding(start = 14.dp))

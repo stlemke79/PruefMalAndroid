@@ -36,7 +36,7 @@ object Erinnerungen {
         val aktiv: List<Int> get() = vor.filter { it >= 0 }.distinct().sortedDescending()
         val uhrzeit: String get() = "%d:%02d".format(stunde, minute)
         val zusammenfassung: String get() =
-            if (aktiv.isEmpty()) "aus" else aktiv.joinToString(" + ") { if (it == 0) "Fälligkeitsmonat" else "$it Mon. vorher" } + " · $tag., $uhrzeit"
+            if (aktiv.isEmpty()) "aus" else aktiv.joinToString(" + ") { if (it == 0) "Fälligkeit" else "−$it Mon." } + " · $tag., $uhrzeit"
     }
     var einstellung = Einstellung()
         private set
