@@ -11,6 +11,8 @@
 
     <application
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_regeln"
+        android:dataExtractionRules="@xml/datenextraktion"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="PrüfMal"

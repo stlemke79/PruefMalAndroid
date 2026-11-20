@@ -443,7 +443,8 @@ fun PlanAnsicht(ort: String, onZiel: (Ziel) -> Unit, onKalender: () -> Unit) {
     val store = remember { Store.get(ctx) }
     var alleOrte by rememberSaveable { mutableStateOf(false) }
     var gewaehlt by rememberSaveable { mutableStateOf<Int?>(null) }   // Monatsindex, -1 = überfällig
-    val termine = store.daten.termine(if (alleOrte) null else ort)
+    val daten = store.daten
+    val termine = remember(daten, alleOrte, ort) { daten.termine(if (alleOrte) null else ort) }
     val jetzt = YM.now()
     val ueber = termine.filter { it.monat < jetzt }
     val monate = (0 until 12).map { jetzt.adding(it) }

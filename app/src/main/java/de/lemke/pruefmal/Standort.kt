@@ -192,9 +192,11 @@ fun StandorteAnsicht(
     var fokus by remember { mutableStateOf<String?>(null) }
 
     if (!mitAuswahl) alleOrte = ort.isEmpty()      // Lagerort kommt von außen ("" = alle)
-    val liste = store.daten.fahrzeuge.filter { alleOrte || it.lagerort == ort }
-        .sortedWith(compareBy({ it.standort.amLagerort }, { it.lagerort }, { it.name }))
-    val pins = liste.filter { !it.standort.amLagerort && it.standort.hatKoordinaten }
+    val fahrzeuge = store.daten.fahrzeuge
+    val liste = remember(fahrzeuge, alleOrte, ort) {
+        fahrzeuge.filter { alleOrte || it.lagerort == ort }.sortedWith(compareBy({ it.standort.amLagerort }, { it.lagerort }, { it.name }))
+    }
+    val pins = remember(liste) { liste.filter { !it.standort.amLagerort && it.standort.hatKoordinaten } }
 
     fun mail(fahrzeuge: List<Fahrzeug>) {
         fun zeile(f: Fahrzeug): String {

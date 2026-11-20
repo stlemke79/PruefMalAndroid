@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 8–11: Sicherung/Wiederherstellung. Gerätegebundene Einstellungen nicht mitnehmen:
+     Ordner-Freigabe (SAF) und Kalender-ID gelten nur auf diesem Gerät. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="sync.xml" />
+    <exclude domain="sharedpref" path="kalender.xml" />
+</full-backup-content>

@@ -3,15 +3,19 @@ package de.lemke.pruefmal
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.io.FileOutputStream
 import kotlin.concurrent.thread
+
+/** Hintergrund-Thread, dessen Fehler die App nicht beenden (nur ins Log) */
+fun imHintergrund(block: () -> Unit): Thread = thread {
+    try { block() } catch (e: Exception) { Log.e("PruefMal", "Fehler im Hintergrund", e) }
+}
 
 /** Zentrale Datenhaltung: lokal speichern, Erinnerungen, Kalender, Abgleich */
 class Store private constructor(private val ctx: Context) {
@@ -44,21 +48,41 @@ class Store private constructor(private val ctx: Context) {
                 DatenJson.lesen(f.readText())
             } catch (e: Exception) {
                 // nicht lesbar → NICHT überschreiben, sondern sichern
-                val ts = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.GERMANY).format(Date())
+                val ts = Formate.text(Formate.zeitstempel)
                 f.renameTo(File(ctx.filesDir, "kalmat_defekt_$ts.json"))
-                Daten()
+                // letzte gute Fassung (.bak) nehmen, damit nicht mit leeren Daten weitergearbeitet wird
+                val bak = File(ctx.filesDir, "kalmat.json.bak")
+                try { if (bak.exists()) DatenJson.lesen(bak.readText()) else Daten() } catch (e2: Exception) { Daten() }
             }
         }
 
-        fun uhrzeit(): String = SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY).format(Date())
+        fun uhrzeit(): String = Formate.text(Formate.tagUhrzeit)
+
+        /** Atomar schreiben: erst Temp-Datei (mit sync), dann umbenennen – nie halb geschriebene Datei */
+        fun atomarSchreiben(ziel: File, text: String) {
+            val tmp = File(ziel.parentFile, ziel.name + ".tmp")
+            FileOutputStream(tmp).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.flush()
+                try { out.fd.sync() } catch (_: Exception) {}
+            }
+            if (!tmp.renameTo(ziel)) {
+                ziel.writeText(tmp.readText())
+                tmp.delete()
+            }
+        }
     }
 
     private fun lokalSchreiben() {
-        val tmp = File(ctx.filesDir, "kalmat.json.tmp")
-        tmp.writeText(DatenJson.schreiben(daten))
-        if (!tmp.renameTo(datei)) {
-            datei.writeText(tmp.readText())
-            tmp.delete()
+        try {
+            val text = DatenJson.schreiben(daten)
+            // vorige Fassung als .bak behalten (Rückfall, falls die neue Datei später nicht lesbar ist)
+            if (datei.exists() && datei.length() > 0) {
+                try { datei.copyTo(File(ctx.filesDir, "kalmat.json.bak"), overwrite = true) } catch (_: Exception) {}
+            }
+            atomarSchreiben(datei, text)
+        } catch (e: Exception) {
+            Log.e("PruefMal", "Speichern fehlgeschlagen", e)
         }
     }
 
@@ -71,9 +95,10 @@ class Store private constructor(private val ctx: Context) {
 
     private fun nebenwirkungen(hochladen: Boolean) {
         val stand = daten
-        thread {
-            Erinnerungen.jetztPruefen(ctx)
-            if (Kalender.aktiv(ctx)) Kalender.abgleichen(ctx, stand.termine(null))
+        imHintergrund {
+            // einzeln absichern: ein Fehler bei Erinnerung/Kalender darf das Hochladen nicht verhindern
+            try { Erinnerungen.jetztPruefen(ctx) } catch (e: Exception) { Log.e("PruefMal", "Erinnerungen", e) }
+            try { if (Kalender.aktiv(ctx)) Kalender.abgleichen(ctx, stand.termine(null)) } catch (e: Exception) { Log.e("PruefMal", "Kalender", e) }
             if (hochladen && Sync.aktiv(ctx)) {
                 Sync.schreiben(ctx, DatenJson.schreiben(stand))
                 haupt.post { syncStatus = "Hochgeladen ${uhrzeit()}" }
@@ -182,7 +207,7 @@ class Store private constructor(private val ctx: Context) {
     /** Stand aus Backup übernehmen – wird neu gestempelt und an die anderen Geräte verteilt */
     fun wiederherstellen(d: Daten) {
         aendern(d.copy(fahrzeuge = d.fahrzeuge.map { it.ergaenzt() }))
-        if (Sync.aktiv(ctx)) thread {
+        if (Sync.aktiv(ctx)) imHintergrund {
             Sync.fotosHolen(ctx, d.fotoIds)
             haupt.post { fotoGeaendert() }
         }
@@ -251,16 +276,18 @@ class Store private constructor(private val ctx: Context) {
     /** Normaler Abgleich beim Öffnen der App: neuerer Stand gewinnt */
     fun abgleichen() {
         if (!Sync.aktiv(ctx)) return
-        thread {
-            val text = Sync.lesen(ctx)
+        imHintergrund {
+            val gelesen = Sync.lesenGenau(ctx)
             val lokal = daten
-            if (text == null) {
+            if (gelesen is Sync.Gelesen.Fehlt) {
                 Sync.schreiben(ctx, DatenJson.schreiben(lokal))
                 Sync.alleFotosHochladen(ctx, lokal.fotoIds)
                 haupt.post { syncStatus = "Hochgeladen ${uhrzeit()}" }
-                return@thread
+                return@imHintergrund
             }
-            val fremd = try { DatenJson.lesen(text) } catch (e: Exception) { null }
+            // Ordner/Datei gerade nicht lesbar (offline, Rechte weg …) → NICHT überschreiben
+            val text = (gelesen as? Sync.Gelesen.Text)?.text
+            val fremd = text?.let { try { DatenJson.lesen(it) } catch (e: Exception) { null } }
             when {
                 fremd == null -> haupt.post { syncStatus = "Datei im Ordner ist nicht lesbar" }
                 fremd.stand > lokal.stand -> {
@@ -276,12 +303,13 @@ class Store private constructor(private val ctx: Context) {
         }
     }
 
-    fun syncHatDaten(): Boolean = Sync.lesen(ctx) != null
+    /** true auch, wenn die Datei da, aber gerade nicht lesbar ist – dann wird nachgefragt statt überschrieben */
+    fun syncHatDaten(): Boolean = Sync.lesenGenau(ctx) !is Sync.Gelesen.Fehlt
 
     fun syncUebernehmen() {
-        thread {
-            val text = Sync.lesen(ctx) ?: return@thread
-            val fremd = try { DatenJson.lesen(text) } catch (e: Exception) { return@thread }
+        imHintergrund {
+            val text = Sync.lesen(ctx) ?: return@imHintergrund
+            val fremd = try { DatenJson.lesen(text) } catch (e: Exception) { return@imHintergrund }
             Sync.fotosHolen(ctx, fremd.fotoIds)
             haupt.post { uebernehmen(fremd) }
         }
@@ -291,7 +319,7 @@ class Store private constructor(private val ctx: Context) {
         daten = daten.copy(stand = System.currentTimeMillis())
         lokalSchreiben()
         val stand = daten
-        thread {
+        imHintergrund {
             Sync.schreiben(ctx, DatenJson.schreiben(stand))
             Sync.alleFotosHochladen(ctx, stand.fotoIds)
             haupt.post { syncStatus = "Hochgeladen ${uhrzeit()}" }

@@ -2,9 +2,11 @@ package de.lemke.pruefmal
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.SimpleDateFormat
+import java.time.Instant
 import java.time.LocalDate
-import java.util.Date
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 
@@ -47,8 +49,24 @@ fun fristStatus(naechste: YM?, vorlauf: Int = 1): Status {
 
 fun neueId(): String = UUID.randomUUID().toString().uppercase()
 
-fun fmtDatum(ms: Long, lang: Boolean = false): String =
-    SimpleDateFormat(if (lang) "dd.MM.yyyy" else "dd.MM.yy", Locale.GERMANY).format(Date(ms))
+/** Einmal angelegte, threadsichere Datumsformate (statt bei jedem Aufruf ein neues SimpleDateFormat) */
+object Formate {
+    val kurz: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yy", Locale.GERMANY)
+    val lang: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.GERMANY)
+    val tagMonat: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.", Locale.GERMANY)
+    val uhrzeit: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.GERMANY)
+    val tagUhrzeit: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM. HH:mm", Locale.GERMANY)
+    val isoTag: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.GERMANY)
+    val zeitstempel: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss", Locale.GERMANY)
+    /** ICS-Zeitstempel in UTC */
+    val icsUtc: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'", Locale.US).withZone(ZoneOffset.UTC)
+
+    /** ms → Text in der Zeitzone des Geräts */
+    fun text(f: DateTimeFormatter, ms: Long = System.currentTimeMillis()): String =
+        f.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
+}
+
+fun fmtDatum(ms: Long, lang: Boolean = false): String = Formate.text(if (lang) Formate.lang else Formate.kurz, ms)
 
 data class Geraet(
     val id: String = neueId(),

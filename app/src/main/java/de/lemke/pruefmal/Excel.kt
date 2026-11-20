@@ -2,8 +2,6 @@ package de.lemke.pruefmal
 
 import android.content.Context
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -37,7 +35,7 @@ object Excel {
         val n = t.spalten.size
         val letzte = spalte(maxOf(0, n - 1))
         val ende = maxOf(KOPF + t.zeilen.size, KOPF)
-        val stand = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(Date())
+        val stand = Formate.text(Formate.lang)
         val z = StringBuilder()
         z.append("<row r=\"1\" ht=\"22\" customHeight=\"1\">").append(text("A1", t.titel, 1)).append("</row>")
         z.append("<row r=\"2\">").append(text("A2", "Stand: $stand · erstellt mit PrüfMal", 8)).append("</row>")
@@ -58,7 +56,8 @@ object Excel {
                 val w = werte.getOrNull(i) ?: ""
                 val ref = "${spalte(i)}$r"
                 val link = links[i]
-                if (link != null && w.isNotEmpty()) {
+                // Formel nur für echte Web-Links (https://) – sonst normaler Text
+                if (link != null && w.isNotEmpty() && link.startsWith("https://")) {
                     val formel = "HYPERLINK(\"${link.replace("\"", "\"\"")}\",\"${w.replace("\"", "\"\"")}\")"
                     z.append("<c r=\"$ref\" s=\"7\" t=\"str\"><f>${xml(formel)}</f><v>${xml(w)}</v></c>")
                 } else z.append(text(ref, w, stil))

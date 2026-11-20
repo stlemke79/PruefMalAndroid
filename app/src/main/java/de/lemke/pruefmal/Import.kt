@@ -51,7 +51,7 @@ object Import {
         } catch (e: Exception) {
             return Ergebnis.Fehler("Datei konnte nicht gelesen werden.")
         }
-        val p = auswerten(tabelle, name)
+        val p = try { auswerten(tabelle, name) } catch (e: Exception) { null }
             ?: return Ergebnis.Fehler(
                 "In „$name“ wurde keine passende Tabelle gefunden. Die Datei braucht eine Kopfzeile wie im Export (z. B. MatNr, SerialNr., Equipment-Nr, Materialtext, letztes/nächstes Prf.-Datum)."
             )
@@ -91,16 +91,20 @@ object Import {
                 } else feld.append(c)
             } else when (c) {
                 '"' -> inAnf = true
-                trenner -> { zeile += feld.toString(); feld.clear() }
+                trenner -> { zeile += ohneSchutz(feld.toString()); feld.clear() }
                 '\r' -> {}
-                '\n' -> { zeile += feld.toString(); feld.clear(); zeilen += zeile; zeile = mutableListOf() }
+                '\n' -> { zeile += ohneSchutz(feld.toString()); feld.clear(); zeilen += zeile; zeile = mutableListOf() }
                 else -> feld.append(c)
             }
             i++
         }
-        if (feld.isNotEmpty() || zeile.isNotEmpty()) { zeile += feld.toString(); zeilen += zeile }
+        if (feld.isNotEmpty() || zeile.isNotEmpty()) { zeile += ohneSchutz(feld.toString()); zeilen += zeile }
         return Tabelle(null, zeilen)
     }
+
+    /** Das ' vor = + - @ (Schutz gegen Formeln im CSV-Export) beim Wiedereinlesen entfernen */
+    private fun ohneSchutz(s: String): String =
+        if (s.length >= 2 && s[0] == '\'' && s[1] in "=+-@\t\r") s.substring(1) else s
 
     // MARK: Excel (.xlsx)
 
@@ -249,7 +253,7 @@ object Import {
                 return YM(datum.year, datum.monthValue)
             }
         }
-        val zahlen = Regex("\\d+").findAll(t).map { it.value.toInt() }.toList()
+        val zahlen = Regex("\\d+").findAll(t).mapNotNull { it.value.toIntOrNull() }.toList()
         if (zahlen.size >= 2) {
             var a = zahlen[if (zahlen.size >= 3) 1 else 0]
             var b = zahlen[if (zahlen.size >= 3) 2 else 1]
@@ -262,7 +266,7 @@ object Import {
     }
 
     fun tag(s: String): Long? {
-        val z = Regex("\\d+").findAll(s).map { it.value.toInt() }.toList()
+        val z = Regex("\\d+").findAll(s).mapNotNull { it.value.toIntOrNull() }.toList()
         if (z.size < 3 || z[0] !in 1..31 || z[1] !in 1..12) return null
         return try {
             LocalDate.of(if (z[2] < 100) 2000 + z[2] else z[2], z[1], z[0]).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -271,7 +275,7 @@ object Import {
 
     fun intervall(s: String): Int? {
         val l = s.lowercase()
-        val zahl = Regex("\\d+").find(l)?.value?.toInt()
+        val zahl = Regex("\\d+").find(l)?.value?.toIntOrNull()
         return when {
             l.contains("halbj") -> 6
             l.contains("monatlich") -> 1

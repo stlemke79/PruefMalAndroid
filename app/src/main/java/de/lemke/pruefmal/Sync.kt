@@ -48,26 +48,35 @@ object Sync {
 
     private data class Kind(val id: String, val name: String, val geaendert: Long)
 
-    private fun kinder(ctx: Context, baum: Uri, elternId: String): List<Kind> {
-        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(baum, elternId)
+    /** Inhalt eines Ordners; null = Ordner gerade nicht lesbar (nicht dasselbe wie „leer“) */
+    private fun kinderOderNull(ctx: Context, baum: Uri, elternId: String): List<Kind>? {
         val spalten = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_LAST_MODIFIED
         )
         val res = mutableListOf<Kind>()
-        try {
-            ctx.contentResolver.query(uri, spalten, null, null, null)?.use { c ->
-                while (c.moveToNext()) res += Kind(c.getString(0), c.getString(1) ?: "", if (c.isNull(2)) 0L else c.getLong(2))
+        return try {
+            val uri = DocumentsContract.buildChildDocumentsUriUsingTree(baum, elternId)
+            val c = ctx.contentResolver.query(uri, spalten, null, null, null) ?: return null
+            c.use {
+                while (it.moveToNext()) {
+                    val id = it.getString(0) ?: continue
+                    res += Kind(id, it.getString(1) ?: "", if (it.isNull(2)) 0L else it.getLong(2))
+                }
             }
-        } catch (_: Exception) {}
-        return res
+            res
+        } catch (_: Exception) { null }
     }
+
+    private fun kinder(ctx: Context, baum: Uri, elternId: String): List<Kind> = kinderOderNull(ctx, baum, elternId) ?: emptyList()
 
     private fun wurzelId(baum: Uri): String = DocumentsContract.getTreeDocumentId(baum)
 
     private fun findeOderErstelle(ctx: Context, baum: Uri, elternId: String, name: String, mime: String): Uri? {
-        kinder(ctx, baum, elternId).firstOrNull { it.name == name }?.let {
+        // Ordner nicht lesbar → nichts anlegen (sonst entstehen Doppel wie „PruefMal-Daten (1).json“)
+        val liste = kinderOderNull(ctx, baum, elternId) ?: return null
+        liste.firstOrNull { it.name == name }?.let {
             return DocumentsContract.buildDocumentUriUsingTree(baum, it.id)
         }
         return try {
@@ -78,13 +87,31 @@ object Sync {
 
     private fun fotoOrdnerId(ctx: Context, baum: Uri, erstellen: Boolean): String? {
         val root = wurzelId(baum)
-        kinder(ctx, baum, root).firstOrNull { it.name == "Fotos" }?.let { return it.id }
+        val liste = kinderOderNull(ctx, baum, root) ?: return null
+        liste.firstOrNull { it.name == "Fotos" }?.let { return it.id }
         if (!erstellen) return null
         val u = findeOderErstelle(ctx, baum, root, "Fotos", DocumentsContract.Document.MIME_TYPE_DIR) ?: return null
         return DocumentsContract.getDocumentId(u)
     }
 
     // MARK: Daten
+
+    /** Ergebnis beim Lesen: fehlt wirklich – oder ist nur gerade nicht lesbar */
+    sealed class Gelesen {
+        object Fehlt : Gelesen()
+        object Fehler : Gelesen()
+        data class Text(val text: String) : Gelesen()
+    }
+
+    fun lesenGenau(ctx: Context): Gelesen {
+        val baum = ordner(ctx) ?: return Gelesen.Fehlt
+        return try {
+            val liste = kinderOderNull(ctx, baum, wurzelId(baum)) ?: return Gelesen.Fehler
+            val k = liste.firstOrNull { it.name == DATEINAME } ?: return Gelesen.Fehlt
+            val uri = DocumentsContract.buildDocumentUriUsingTree(baum, k.id)
+            ctx.contentResolver.openInputStream(uri)?.use { Gelesen.Text(it.readBytes().toString(Charsets.UTF_8)) } ?: Gelesen.Fehler
+        } catch (e: Exception) { Gelesen.Fehler }
+    }
 
     fun schreiben(ctx: Context, text: String) {
         val baum = ordner(ctx) ?: return
@@ -94,24 +121,19 @@ object Sync {
         } catch (_: Exception) {}
     }
 
-    fun lesen(ctx: Context): String? {
-        val baum = ordner(ctx) ?: return null
-        return try {
-            val k = kinder(ctx, baum, wurzelId(baum)).firstOrNull { it.name == DATEINAME } ?: return null
-            val uri = DocumentsContract.buildDocumentUriUsingTree(baum, k.id)
-            ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-        } catch (e: Exception) { null }
-    }
+    fun lesen(ctx: Context): String? = (lesenGenau(ctx) as? Gelesen.Text)?.text
 
     // MARK: Fotos
 
     fun fotoHochladen(ctx: Context, id: String) {
         val baum = ordner(ctx) ?: return
+        if (!Fotos.gueltigeId(id)) return          // nur <UUID>.jpg
         try {
             val ordnerId = fotoOrdnerId(ctx, baum, erstellen = true) ?: return
             val name = "$id.jpg"
             val lokal = Fotos.datei(ctx, id)
-            val vorhanden = kinder(ctx, baum, ordnerId).firstOrNull { it.name == name }
+            val liste = kinderOderNull(ctx, baum, ordnerId) ?: return
+            val vorhanden = liste.firstOrNull { it.name == name }
             if (!lokal.exists()) {
                 vorhanden?.let { DocumentsContract.deleteDocument(ctx.contentResolver, DocumentsContract.buildDocumentUriUsingTree(baum, it.id)) }
                 return
@@ -131,18 +153,25 @@ object Sync {
     /** Fehlende oder neuere Fotos aus dem Ordner holen */
     fun fotosHolen(ctx: Context, ids: List<String>) {
         val baum = ordner(ctx) ?: return
-        val ordnerId = fotoOrdnerId(ctx, baum, erstellen = false) ?: return
+        val ordnerId = try { fotoOrdnerId(ctx, baum, erstellen = false) } catch (e: Exception) { null } ?: return
         val fremd = kinder(ctx, baum, ordnerId).associateBy { it.name }
         for (id in ids) {
+            if (!Fotos.gueltigeId(id)) continue    // IDs aus fremder Datei: kein Pfad außerhalb von files/fotos
             val k = fremd["$id.jpg"] ?: continue
             val lokal: File = Fotos.datei(ctx, id)
             if (!lokal.exists() || k.geaendert > lokal.lastModified()) {
+                // erst in Temp-Datei, dann umbenennen – ein abgebrochener Download zerstört das vorhandene Foto nicht
+                val tmp = File(lokal.parentFile, lokal.name + ".tmp")
                 try {
-                    ctx.contentResolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(baum, k.id))?.use { inp ->
-                        lokal.outputStream().use { inp.copyTo(it) }
-                    }
-                    Fotos.cacheLeeren(id)
-                } catch (_: Exception) {}
+                    val ok = ctx.contentResolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(baum, k.id))?.use { inp ->
+                        tmp.outputStream().use { inp.copyTo(it) }
+                        true
+                    } ?: false
+                    if (ok && tmp.length() > 0 && (tmp.renameTo(lokal) || run { tmp.copyTo(lokal, overwrite = true); true })) Fotos.cacheLeeren(id)
+                } catch (_: Exception) {
+                } finally {
+                    tmp.delete()
+                }
             }
         }
     }
@@ -151,7 +180,8 @@ object Sync {
 
     private fun unterordnerId(ctx: Context, baum: Uri, name: String, erstellen: Boolean): String? {
         val root = wurzelId(baum)
-        kinder(ctx, baum, root).firstOrNull { it.name == name }?.let { return it.id }
+        val liste = kinderOderNull(ctx, baum, root) ?: return null
+        liste.firstOrNull { it.name == name }?.let { return it.id }
         if (!erstellen) return null
         val u = findeOderErstelle(ctx, baum, root, name, DocumentsContract.Document.MIME_TYPE_DIR) ?: return null
         return DocumentsContract.getDocumentId(u)
@@ -160,8 +190,10 @@ object Sync {
     /** Dateien im Unterordner: Name → Uri */
     fun unterordnerDateien(ctx: Context, ordnerName: String): List<Pair<String, Uri>> {
         val baum = ordner(ctx) ?: return emptyList()
-        val id = unterordnerId(ctx, baum, ordnerName, false) ?: return emptyList()
-        return kinder(ctx, baum, id).map { it.name to DocumentsContract.buildDocumentUriUsingTree(baum, it.id) }
+        return try {
+            val id = unterordnerId(ctx, baum, ordnerName, false) ?: return emptyList()
+            kinder(ctx, baum, id).map { it.name to DocumentsContract.buildDocumentUriUsingTree(baum, it.id) }
+        } catch (e: Exception) { emptyList() }
     }
 
     fun unterordnerSchreiben(ctx: Context, ordnerName: String, dateiName: String, text: String): Boolean {

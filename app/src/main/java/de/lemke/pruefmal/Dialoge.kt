@@ -352,7 +352,7 @@ fun GeraetEditor(start: Geraet, neu: Boolean, onFertig: () -> Unit) {
         )
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
             AktionsKnopf(
-                if (g.abgegebenAm != null) "Abgegeben ${fmtDatum(g.abgegebenAm!!)}" else "Abgegeben",
+                g.abgegebenAm?.let { "Abgegeben ${fmtDatum(it)}" } ?: "Abgegeben",
                 g.abgegebenAm != null, P.farben.stahlblau
             ) {
                 if (g.abgegebenAm != null) g = g.copy(abgegebenAm = null, abgabeOrt = "") else abgabeFrage = true
@@ -373,7 +373,7 @@ fun GeraetEditor(start: Geraet, neu: Boolean, onFertig: () -> Unit) {
             }
             OutlinedButton(onClick = {
                 val ordner = File(ctx.cacheDir, "kamera").apply { mkdirs() }
-                val f = File(ordner, "${g.id}.jpg")
+                val f = File(ordner, Fotos.dateiName(g.id))
                 val u = FileProvider.getUriForFile(ctx, ctx.packageName + ".dateien", f)
                 kameraUri = u
                 kamera.launch(u)
@@ -393,7 +393,8 @@ fun GeraetEditor(start: Geraet, neu: Boolean, onFertig: () -> Unit) {
         } else Spacer(Modifier.height(24.dp))
     }
 
-    if (gross) vorschau?.let { FotoVollbild(Fotos.laden(ctx, g.id) ?: it) { gross = false } }
+    // großes Bild nur einmal dekodieren, nicht bei jedem Neuzeichnen
+    if (gross) vorschau?.let { val voll = remember { Fotos.laden(ctx, g.id) ?: it }; FotoVollbild(voll) { gross = false } }
     if (abgabeFrage) AbgabeDialog({ o -> g = g.copy(abgegebenAm = System.currentTimeMillis(), abgabeOrt = o); abgabeFrage = false }, { abgabeFrage = false })
     if (loeschenFrage) BestaetigenDialog("Material löschen?", "„${g.titel}“ wird endgültig gelöscht.", "Löschen",
         { store.loeschen(start); loeschenFrage = false; onFertig() }, { loeschenFrage = false })
@@ -435,7 +436,7 @@ fun FotoAbschnitt(id: String) {
         }
         OutlinedButton(onClick = {
             val ordner = File(ctx.cacheDir, "kamera").apply { mkdirs() }
-            val u = FileProvider.getUriForFile(ctx, ctx.packageName + ".dateien", File(ordner, "$id.jpg"))
+            val u = FileProvider.getUriForFile(ctx, ctx.packageName + ".dateien", File(ordner, Fotos.dateiName(id)))
             kameraUri = u
             kamera.launch(u)
         }) { Icon(Icons.Filled.PhotoCamera, null); Text(" Kamera") }
@@ -443,7 +444,7 @@ fun FotoAbschnitt(id: String) {
             Text("Entfernen", color = P.farben.ziegelrot)
         }
     }
-    if (gross) vorschau?.let { FotoVollbild(Fotos.laden(ctx, id) ?: it) { gross = false } }
+    if (gross) vorschau?.let { val voll = remember { Fotos.laden(ctx, id) ?: it }; FotoVollbild(voll) { gross = false } }
 }
 
 // MARK: Feuerlöscher bearbeiten

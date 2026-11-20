@@ -41,23 +41,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        Erinnerungen.einplanen(this)
-        Backup.einplanen(this)
+        // Einplanen darf den Start nie verhindern
+        try { Erinnerungen.einplanen(this) } catch (e: Exception) { android.util.Log.e("PruefMal", "Erinnerungen einplanen", e) }
+        try { Backup.einplanen(this) } catch (e: Exception) { android.util.Log.e("PruefMal", "Backup einplanen", e) }
         setContent { App() }
     }
 
     override fun onResume() {
         super.onResume()
         Store.get(this).abgleichen()
-        thread {
-            Erinnerungen.jetztPruefen(applicationContext)
-            Backup.pruefen(applicationContext)          // Monats-Backup fällig? (ggf. nachholen)
+        val app = applicationContext
+        imHintergrund {
+            try { Erinnerungen.jetztPruefen(app) } catch (e: Exception) { android.util.Log.e("PruefMal", "Erinnerungen", e) }
+            Backup.pruefen(app)          // Monats-Backup fällig? (ggf. nachholen)
         }
     }
 }
@@ -91,8 +92,8 @@ fun App() {
             if (Build.VERSION.SDK_INT >= 33 && !Erinnerungen.darf(ctx)) benachrichtigung.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         val importWahl = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) thread {
-                val e = Import.lesen(ctx, uri)
+            if (uri != null) imHintergrund {
+                val e = try { Import.lesen(ctx, uri) } catch (ex: Exception) { Import.Ergebnis.Fehler("Datei konnte nicht gelesen werden.") }
                 haupt.post {
                     when (e) {
                         is Import.Ergebnis.Ok -> importPaket = e.paket
@@ -137,7 +138,8 @@ fun App() {
                             }) { fz -> a.fahrzeugOffen = fz.id }
                             else -> einstellungen()
                         }
-                        TabLeiste(tab, d.uebersicht(ort.ifEmpty { null }).count { it.status == Status.UEBERFAELLIG },
+                        val ueberfaellig = remember(d, ort) { d.uebersicht(ort.ifEmpty { null }).count { it.status == Status.UEBERFAELLIG } }
+                        TabLeiste(tab, ueberfaellig,
                             Modifier.align(Alignment.BottomCenter)) { tab = it; a.fahrzeugOffen = null }
                     }
                 }
@@ -373,13 +375,15 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
     var empfaenger by remember { mutableStateOf(ui.getString("zugfuehrerMail", "") ?: "") }
     val ortName = ort.ifEmpty { "Alle Lagerorte" }
     fun imOrt(o: String) = ort.isEmpty() || o == ort
-    fun teilen(t: ExportTabelle, pdf: Boolean) = thread {
+    fun teilen(t: ExportTabelle, pdf: Boolean) = imHintergrund {
         try {
             val f = if (pdf) Export.pdf(ctx, t) else Export.csv(ctx, t)
             haupt.post { Export.teilen(ctx, f) }
         } catch (e: Exception) { haupt.post { a.meldung("Export fehlgeschlagen") } }
     }
-    val version = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (e: Exception) { "?" }
+    val version = remember { try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (e: Exception) { "?" } }
+    // Ordnername per ContentResolver nur neu holen, wenn der Abgleich-Dialog auf/zu geht (nicht bei jedem Neuzeichnen)
+    val syncWert = remember(syncOffen) { if (Sync.aktiv(ctx)) Sync.ordnerName(ctx) ?: "gewählt" else "aus" }
 
     @Composable
     fun Gruppe(titel: String, inhalt: @Composable ColumnScope.() -> Unit) {
@@ -416,7 +420,7 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
             Zeile("Neuer Lagerort …", trenner = false) { a.neuerOrt = true }
         }
         Gruppe("Daten") {
-            Zeile("Abgleich-Ordner", if (Sync.aktiv(ctx)) Sync.ordnerName(ctx) ?: "gewählt" else "aus") { syncOffen = true }
+            Zeile("Abgleich-Ordner", syncWert) { syncOffen = true }
             Zeile("Backup", "") { backupOffen = true }
             Zeile("Importieren", "CSV, Excel, PDF", onClick = onImport)
             if (store.letzterImportAnzahl > 0) Zeile("Letzten Import rückgängig (${store.letzterImportAnzahl})", rot = true) {
@@ -424,7 +428,7 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
             }
             Zeile("Exportieren", "Excel, PDF, CSV") { exportMenue = true }
             Zeile("Termine für Outlook", ".ics") {
-                thread { val f = Export.ics(ctx, d.termine(null)); haupt.post { Export.teilen(ctx, f) } }
+                imHintergrund { val f = Export.ics(ctx, d.termine(null)); haupt.post { Export.teilen(ctx, f) } }
             }
             Zeile("Fahrzeuge exportieren", trenner = false) { fzExport = true }
         }
@@ -563,7 +567,7 @@ private fun SyncDialog(onSchliessen: () -> Unit) {
             Sync.setzen(ctx, uri)
             aktiv = true
             name = Sync.ordnerName(ctx)
-            thread {
+            imHintergrund {
                 val hat = store.syncHatDaten()
                 haupt.post { if (hat) frage = true else store.syncHochladen() }
             }
@@ -625,7 +629,7 @@ private fun KalenderDialog(ort: String, onSchliessen: () -> Unit) {
 
     fun uebernehmen() {
         val termine = store.daten.termine(null)
-        thread {
+        imHintergrund {
             if (altAktiv && (!an || ziel != altZiel)) Kalender.entfernen(ctx, altZiel)
             Kalender.setzen(ctx, an, ziel)
             if (an) Kalender.abgleichen(ctx, termine)
@@ -652,7 +656,7 @@ private fun KalenderDialog(ort: String, onSchliessen: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                 }
                 TextButton(onClick = {
-                    thread { val f = Export.ics(ctx, store.daten.termine(ort)); haupt.post { Export.teilen(ctx, f) } }
+                    imHintergrund { val f = Export.ics(ctx, store.daten.termine(ort)); haupt.post { Export.teilen(ctx, f) } }
                 }, modifier = Modifier.padding(top = 6.dp)) { Icon(Icons.Filled.Share, null); Text(" .ics-Datei für „$ort“ teilen") }
             }
         },
@@ -681,9 +685,9 @@ private fun BackupDialog(onSchliessen: () -> Unit) {
     var liste by remember { mutableStateOf<List<Backup.Info>?>(null) }
     var meldung by remember { mutableStateOf<String?>(null) }
     var frage by remember { mutableStateOf<Backup.Info?>(null) }
-    fun laden() = thread { val l = Backup.liste(ctx); haupt.post { liste = l } }
+    fun laden() = imHintergrund { val l = try { Backup.liste(ctx) } catch (e: Exception) { emptyList() }; haupt.post { liste = l } }
     LaunchedEffect(Unit) { laden() }
-    fun zeit(ms: Long) = fmtDatum(ms, lang = true) + " " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.GERMANY).format(java.util.Date(ms))
+    fun zeit(ms: Long) = fmtDatum(ms, lang = true) + " " + Formate.text(Formate.uhrzeit, ms)
     val naechster = Backup.naechsterTermin()
 
     AlertDialog(
@@ -706,7 +710,7 @@ private fun BackupDialog(onSchliessen: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
                 Button(onClick = {
                     val d = store.daten
-                    thread {
+                    imHintergrund {
                         val ok = Backup.erstellen(ctx, d, automatisch = false)
                         haupt.post { meldung = if (ok) "Backup erstellt." else "Backup konnte nicht gespeichert werden."; laden() }
                     }
@@ -737,7 +741,7 @@ private fun BackupDialog(onSchliessen: () -> Unit) {
                 TextButton(onClick = {
                     frage = null
                     val aktuell = store.daten
-                    thread {
+                    imHintergrund {
                         Backup.erstellen(ctx, aktuell, automatisch = false)
                         val d = Backup.inhalt(ctx, b)
                         haupt.post {

@@ -38,7 +38,7 @@ object Erinnerungen {
         val zusammenfassung: String get() =
             if (aktiv.isEmpty()) "aus" else aktiv.joinToString(" + ") { if (it == 0) "Fälligkeit" else "−$it Mon." } + " · $tag., $uhrzeit"
     }
-    var einstellung = Einstellung()
+    @Volatile var einstellung = Einstellung()
         private set
 
     fun laden(ctx: Context) {
@@ -49,7 +49,7 @@ object Erinnerungen {
 
     fun speichern(ctx: Context, e: Einstellung) {
         ctx.getSharedPreferences("erinnerungen", Context.MODE_PRIVATE).edit()
-            .putInt("e1", e.vor[0]).putInt("e2", e.vor[1]).putInt("e3", e.vor[2])
+            .putInt("e1", e.vor.getOrElse(0) { -1 }).putInt("e2", e.vor.getOrElse(1) { -1 }).putInt("e3", e.vor.getOrElse(2) { -1 })
             .putInt("tag", e.tag).putInt("stunde", e.stunde).putInt("minute", e.minute).apply()
         einstellung = e
         einplanen(ctx, neu = true)
@@ -61,7 +61,7 @@ object Erinnerungen {
         if (Build.VERSION.SDK_INT >= 26) {
             val k = NotificationChannel(KANAL, "Prüffristen", NotificationManager.IMPORTANCE_DEFAULT)
             k.description = "Erinnerungen an Prüftermine"
-            ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(k)
+            ctx.getSystemService(NotificationManager::class.java)?.createNotificationChannel(k)
         }
     }
 
@@ -108,7 +108,7 @@ object Erinnerungen {
         var neu = false
 
         for (t in d.termine(null)) {
-            for ((monat, vor) in termine(t)) {
+            for ((monat, vor) in termine(t)) try {
                 val vorwarnung = vor > 0
                 val tag = LocalDate.of(monat.year, monat.month, e.tag)
                 if (heute.isBefore(tag)) continue
@@ -127,6 +127,8 @@ object Erinnerungen {
                 senden(ctx, schluessel.hashCode(), titel, text)
                 gesendet += schluessel
                 neu = true
+            } catch (ex: Exception) {
+                // ein fehlerhafter Termin darf die übrigen Erinnerungen nicht verhindern
             }
         }
         if (neu) prefs.edit().putStringSet("gesendet", gesendet.toList().takeLast(500).toSet()).apply()
@@ -155,7 +157,9 @@ object Erinnerungen {
         if (t == null) return "Ohne nächstes Prüfdatum gibt es keine Erinnerung."
         val heute = LocalDate.now()
         val e = einstellung
-        val kommende = termine(t).map { (m, v) -> LocalDate.of(m.year, m.month, e.tag) to v }.filter { !it.first.isBefore(heute) }
+        val kommende = try {
+            termine(t).map { (m, v) -> LocalDate.of(m.year, m.month, e.tag) to v }.filter { !it.first.isBefore(heute) }
+        } catch (ex: Exception) { emptyList() }
         if (kommende.isEmpty()) return "Bereits fällig/überfällig – keine weitere Erinnerung geplant."
         return "Erinnerung: " + kommende.joinToString(" und ") { (tag, v) ->
             "%02d.%02d.%02d ${e.uhrzeit}".format(tag.dayOfMonth, tag.monthValue, tag.year % 100) + if (v > 0) " ($v Mon. vorher)" else " (Fälligkeitsmonat)"

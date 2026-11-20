@@ -14,9 +14,8 @@ import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
+import java.time.Instant
 import java.time.LocalDate
-import java.util.Date
 import java.util.Locale
 
 /** Tabelle für CSV/PDF – gleiche Spalten wie in der iOS-App */
@@ -188,13 +187,17 @@ object Export {
 
     private fun ziel(ctx: Context, roh: String, endung: String): File {
         val name = roh.replace(Regex("[/\\\\:?%*|\"<>]"), "-")
-        val datum = SimpleDateFormat("yyyy-MM-dd", Locale.GERMANY).format(Date())
+        val datum = Formate.text(Formate.isoTag)
         val ordner = File(ctx.cacheDir, "export").apply { mkdirs() }
         return File(ordner, "${name}_$datum.$endung")
     }
 
     fun csv(ctx: Context, t: ExportTabelle): File {
-        fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
+        // Formel-Injektion verhindern: Zellen, die mit = + - @ Tab oder CR beginnen, bekommen ein ' davor
+        fun q(s: String): String {
+            val sicher = if (s.isNotEmpty() && s[0] in "=+-@\t\r") "'$s" else s
+            return "\"" + sicher.replace("\"", "\"\"") + "\""
+        }
         val zeilen = listOf(t.spalten.joinToString(";") { q(it) }) + t.zeilen.map { z -> z.joinToString(";") { q(it) } }
         val f = ziel(ctx, t.dateiname, "csv")
         f.writeText("\uFEFF" + zeilen.joinToString("\r\n"))
@@ -230,7 +233,7 @@ object Export {
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL).build()
 
         fun zeichne(werte: List<String>, hintergrund: Int?, paint: TextPaint) {
-            val c = seite!!.canvas
+            val c = seite?.canvas ?: return
             val layouts = werte.mapIndexed { i, w -> layout(w, paint, t.breiten.getOrElse(i) { 60f }) }
             val h = (layouts.maxOfOrNull { it.height } ?: 10) + 6f
             var x = rand
@@ -253,8 +256,9 @@ object Export {
         fun neueSeite() {
             seite?.let { doc.finishPage(it) }
             seitenNr++
-            seite = doc.startPage(PdfDocument.PageInfo.Builder(breite, hoehe, seitenNr).create())
-            val c = seite!!.canvas
+            val neu = doc.startPage(PdfDocument.PageInfo.Builder(breite, hoehe, seitenNr).create())
+            seite = neu
+            val c = neu.canvas
             c.drawText(t.titel, rand, 36f, titelPaint)
             c.drawText("Stand: " + fmtDatum(System.currentTimeMillis(), true), breite - rand - 90f, 34f, schrift)
             y = 50f
@@ -304,7 +308,7 @@ object Export {
             teile += aktuell.toString()
             return teile.joinToString("\r\n ")
         }
-        val stempel = SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(Date())
+        val stempel = Formate.icsUtc.format(Instant.now())
         val z = mutableListOf("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//PruefMal//DE", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:PrüfMal")
         for (t in termine) {
             val start = LocalDate.of(t.monat.year, t.monat.month, 1)

@@ -34,9 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 // ---------------------------------------------------------------------------------------------
 // Einheitliche Einträge
@@ -491,7 +488,7 @@ fun MarkenChip(m: Marke) {
             Icon(if (m.abgegeben) Icons.Filled.Inventory2 else Icons.Filled.CalendarMonth, null,
                 tint = P.farben.aufAkzent.takeIf { !m.abgegeben } ?: Color.White, modifier = Modifier.size(10.dp))
         }
-        Text(" " + SimpleDateFormat("dd.MM.", Locale.GERMANY).format(Date(m.datum)),
+        Text(" " + Formate.text(Formate.tagMonat, m.datum),
             fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
     }
 }
@@ -529,7 +526,10 @@ fun EintragInhalt(e: Eintrag, pfeil: Boolean = false) {
     val ctx = LocalContext.current
     val store = remember { Store.get(ctx) }
     val fotoId = e.geraet?.id ?: e.feuer?.id ?: e.pruefung?.id ?: e.fahrzeug?.id
-    val vorschau = remember(fotoId, store.fotoVersion) { fotoId?.let { Fotos.vorschau(ctx, it) } }
+    // Vorschau im Hintergrund dekodieren (nicht im Hauptthread beim Scrollen); aus dem Cache sofort
+    val vorschau = produceState(fotoId?.let { Fotos.ausCache(it) }, fotoId, store.fotoVersion) {
+        value = fotoId?.let { id -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Fotos.vorschau(ctx, id) } }
+    }.value
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (vorschau != null) {
             // Foto statt Symbol, wenn eins hinterlegt ist
@@ -795,7 +795,8 @@ fun UebersichtSeite(ort: String, onOrt: (String) -> Unit) {
     val ctx = LocalContext.current
     val store = remember { Store.get(ctx) }
     var filter by remember { mutableStateOf<Status?>(null) }
-    val alle = store.daten.uebersicht(ort.ifEmpty { null })
+    val daten = store.daten
+    val alle = remember(daten, ort) { daten.uebersicht(ort.ifEmpty { null }) }
     val liste = filter?.let { f -> alle.filter { it.status == f } } ?: alle.filter { it.status == Status.UEBERFAELLIG || it.status == Status.FAELLIG }
     val titel = when (filter) {
         Status.UEBERFAELLIG -> "Überfällig"
@@ -839,7 +840,8 @@ fun BestandSeite(ort: String, onOrt: (String) -> Unit, festerBereich: Bereich? =
     var sort by remember { mutableStateOf(KalSortierung.entries.getOrElse(ui.getInt("kalSortierung", 0)) { KalSortierung.FAELLIGKEIT }) }
     var suche by remember { mutableStateOf("") }
     var sortMenue by remember { mutableStateOf(false) }
-    val liste = store.daten.bestand(bereich, ort, suche, sort)
+    val daten = store.daten
+    val liste = remember(daten, bereich, ort, suche, sort) { daten.bestand(bereich, ort, suche, sort) }
 
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp)) {
         item {
@@ -950,7 +952,7 @@ fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
                         DropdownMenuItem(text = { Text("Bearbeiten") }, onClick = { menue = false; a.fahrzeugEdit = v })
                         DropdownMenuItem(text = { Text("Als PDF teilen") }, onClick = {
                             menue = false
-                            kotlin.concurrent.thread { val f = Export.pdf(ctx, Export.fahrzeug(v)); Handler(Looper.getMainLooper()).post { Export.teilen(ctx, f) } }
+                            imHintergrund { val f = Export.pdf(ctx, Export.fahrzeug(v)); Handler(Looper.getMainLooper()).post { Export.teilen(ctx, f) } }
                         })
                         DropdownMenuItem(text = { Text("Löschen", color = P.farben.ziegelrot) }, onClick = { menue = false; a.loeschenFahrzeug = v })
                     }
@@ -958,7 +960,9 @@ fun FahrzeugSeite(id: String, onZurueck: (() -> Unit)?) {
             }
         }
         item {
-            val bild = remember(v.id, store.fotoVersion) { Fotos.laden(ctx, v.id, 1200) }
+            val bild = produceState<android.graphics.Bitmap?>(null, v.id, store.fotoVersion) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Fotos.laden(ctx, v.id, 1200) }
+            }.value
             if (bild != null) androidx.compose.foundation.Image(bild.asImageBitmap(), "Foto ${v.name}",
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth().height(220.dp).clip(RoundedCornerShape(14.dp)).clickable { a.fahrzeugEdit = v })
