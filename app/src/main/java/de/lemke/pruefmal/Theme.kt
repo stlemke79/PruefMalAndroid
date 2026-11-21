@@ -37,18 +37,19 @@ data class Palette(
     val aufAkzent: Color
 )
 
-// Design 2.0 „Stahl“: Akzent = Stahlblau; „In Ordnung“ = eigenes Grün; Feld „stahlblau“ = Abgegeben-Farbe (jetzt Violett)
+// Design 4.0 „Plakette“: hell = Marine, dunkel = Nachtblau (kein Schwarz) – wie die iOS-App
+// Feld „stahlblau“ = Abgegeben-Farbe (Violett), „ocker“ = fällig, „ziegelrot“ = überfällig
 private val Hell = Palette(
-    akzent = Color(0xFF2F5D8C), ocker = Color(0xFF8C5B00), ziegelrot = Color(0xFFB3261E),
-    stahlblau = Color(0xFF5B4FA8), grau = Color(0xFF5B6775),
-    hintergrund = Color(0xFFEEF1F5), karte = Color(0xFFFFFFFF), rand = Color(0xFFE3E7EC),
-    gruen = Color(0xFF2A7449), fuellung = Color(0xFFDFE5EC), aufAkzent = Color.White
+    akzent = Color(0xFF2D4F8F), ocker = Color(0xFF8A5F00), ziegelrot = Color(0xFFB0322A),
+    stahlblau = Color(0xFF5B4FA8), grau = Color(0xFF536079),
+    hintergrund = Color(0xFFEAEFF7), karte = Color(0xFFFFFFFF), rand = Color(0xFFDCE3EE),
+    gruen = Color(0xFF26704C), fuellung = Color(0xFFE1E8F3), aufAkzent = Color.White
 )
 private val Dunkel = Palette(
-    akzent = Color(0xFF7FA8D6), ocker = Color(0xFFF2B544), ziegelrot = Color(0xFFF0605A),
-    stahlblau = Color(0xFFA79BEA), grau = Color(0xFF8B96A3),
-    hintergrund = Color(0xFF0C0E11), karte = Color(0xFF171B20), rand = Color(0xFF262C33),
-    gruen = Color(0xFF6CC48A), fuellung = Color(0xFF1D232B), aufAkzent = Color(0xFF0D1C2C)
+    akzent = Color(0xFF8FB0EE), ocker = Color(0xFFF4C04E), ziegelrot = Color(0xFFFF8A7C),
+    stahlblau = Color(0xFFB3A8F0), grau = Color(0xFFA9B3C7),
+    hintergrund = Color(0xFF1B2438), karte = Color(0xFF253049), rand = Color(0xFF2E3A55),
+    gruen = Color(0xFF86D7A1), fuellung = Color(0xFF2C3752), aufAkzent = Color(0xFF10192C)
 )
 
 val LokalePalette = staticCompositionLocalOf { Hell }
@@ -69,15 +70,15 @@ fun PruefMalTheme(darstellung: String, inhalt: @Composable () -> Unit) {
     val schema = if (dunkel) darkColorScheme(
         primary = p.akzent, onPrimary = p.aufAkzent, secondary = p.ocker, tertiary = p.stahlblau,
         error = p.ziegelrot, background = p.hintergrund, surface = p.karte, surfaceVariant = p.fuellung,
-        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFF1D232B), surfaceContainerHighest = Color(0xFF2C343E),
-        primaryContainer = Color(0xFF1F3550), onPrimaryContainer = Color(0xFFD3E3F5),
-        onSurface = Color(0xFFEEF1F5), onBackground = Color(0xFFEEF1F5), onSurfaceVariant = p.grau
+        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFF2C3752), surfaceContainerHighest = Color(0xFF34405C),
+        primaryContainer = Color(0xFF2D4F8F), onPrimaryContainer = Color(0xFFDCE6FA),
+        onSurface = Color(0xFFEEF1F7), onBackground = Color(0xFFEEF1F7), onSurfaceVariant = p.grau
     ) else lightColorScheme(
         primary = p.akzent, onPrimary = p.aufAkzent, secondary = p.ocker, tertiary = p.stahlblau,
         error = p.ziegelrot, background = p.hintergrund, surface = p.karte, surfaceVariant = p.fuellung,
-        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFFF4F6F9), surfaceContainerHighest = Color(0xFFE7EBF0),
-        primaryContainer = Color(0xFFD3E3F5), onPrimaryContainer = Color(0xFF0D1C2C),
-        onSurface = Color(0xFF14202C), onBackground = Color(0xFF14202C), onSurfaceVariant = p.grau
+        surfaceContainer = p.karte, surfaceContainerHigh = Color(0xFFF3F6FB), surfaceContainerHighest = Color(0xFFE1E8F3),
+        primaryContainer = Color(0xFFD6E1F5), onPrimaryContainer = Color(0xFF1B2B4A),
+        onSurface = Color(0xFF1B2B4A), onBackground = Color(0xFF1B2B4A), onSurfaceVariant = p.grau
     )
     androidx.compose.runtime.CompositionLocalProvider(LokalePalette provides p) {
         MaterialTheme(colorScheme = schema, content = inhalt)
@@ -183,12 +184,12 @@ object Symbole {
 /** Getönter Plaketten-Hintergrund je Status */
 @Composable
 fun plaketteFarbe(s: Status): Color {
-    val dunkel = LokalePalette.current.hintergrund == Color(0xFF0C0E11)
+    val dunkel = LokalePalette.current.hintergrund == Color(0xFF1B2438)
     return when (s) {
-        Status.UEBERFAELLIG -> if (dunkel) Color(0xFF3A1F1D) else Color(0xFFF8DEDC)
-        Status.FAELLIG -> if (dunkel) Color(0xFF3A2E14) else Color(0xFFF6E9CF)
-        Status.OK -> if (dunkel) Color(0xFF1B3324) else Color(0xFFDDEEE3)
-        Status.ABGEGEBEN -> if (dunkel) Color(0xFF29253F) else Color(0xFFE6E3F5)
+        Status.UEBERFAELLIG -> if (dunkel) Color(0xFF4A2A34) else Color(0xFFF8E0DD)
+        Status.FAELLIG -> if (dunkel) Color(0xFF433A2C) else Color(0xFFFBEFD2)
+        Status.OK -> if (dunkel) Color(0xFF22413A) else Color(0xFFDCEFE4)
+        Status.ABGEGEBEN -> if (dunkel) Color(0xFF343056) else Color(0xFFE7E3F6)
         else -> LokalePalette.current.fuellung
     }
 }

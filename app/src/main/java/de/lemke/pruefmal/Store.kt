@@ -25,6 +25,8 @@ class Store private constructor(private val ctx: Context) {
     var fotoVersion by mutableIntStateOf(0)
         private set
     var syncStatus by mutableStateOf<String?>(null)
+    /** Lokales Speichern fehlgeschlagen (z. B. Speicher voll) – App zeigt Hinweis mit „Erneut versuchen“ */
+    var speicherFehler by mutableStateOf<String?>(null)
 
     private val datei = File(ctx.filesDir, "kalmat.json")
     private val haupt = Handler(Looper.getMainLooper())
@@ -81,10 +83,17 @@ class Store private constructor(private val ctx: Context) {
                 try { datei.copyTo(File(ctx.filesDir, "kalmat.json.bak"), overwrite = true) } catch (_: Exception) {}
             }
             atomarSchreiben(datei, text)
+            if (speicherFehler != null) speicherFehler = null
         } catch (e: Exception) {
             Log.e("PruefMal", "Speichern fehlgeschlagen", e)
+            // nie still scheitern: Daten sind noch in der App, aber nicht auf dem Gerät gesichert
+            speicherFehler = "Deine letzte Änderung konnte nicht auf dem Gerät gespeichert werden. Sie ist noch in der App. " +
+                "Prüfe, ob der Gerätespeicher voll ist, und tippe dann auf „Erneut versuchen“."
         }
     }
+
+    /** „Erneut versuchen“ nach einem Speicherfehler */
+    fun erneutSpeichern() = lokalSchreiben()
 
     /** Jede Änderung: Stand stempeln, speichern, Kalender + Abgleich aktualisieren */
     private fun aendern(neu: Daten) {
@@ -95,6 +104,7 @@ class Store private constructor(private val ctx: Context) {
 
     private fun nebenwirkungen(hochladen: Boolean) {
         val stand = daten
+        PlakettenWidget.alleAktualisieren(ctx)          // Widget mit neuem Stand zeichnen
         imHintergrund {
             // einzeln absichern: ein Fehler bei Erinnerung/Kalender darf das Hochladen nicht verhindern
             try { Erinnerungen.jetztPruefen(ctx) } catch (e: Exception) { Log.e("PruefMal", "Erinnerungen", e) }
@@ -319,6 +329,7 @@ class Store private constructor(private val ctx: Context) {
         daten = daten.copy(stand = System.currentTimeMillis())
         lokalSchreiben()
         val stand = daten
+        PlakettenWidget.alleAktualisieren(ctx)          // Widget mit neuem Stand zeichnen
         imHintergrund {
             Sync.schreiben(ctx, DatenJson.schreiben(stand))
             Sync.alleFotosHochladen(ctx, stand.fotoIds)

@@ -145,7 +145,7 @@ fun App() {
                         val offen = a.fahrzeugOffen
                         when {
                             offen != null && tab != 3 -> FahrzeugSeite(offen) { a.fahrzeugOffen = null }
-                            tab == 0 -> UebersichtSeite(ort) { ort = it }
+                            tab == 0 -> UebersichtSeite(ort, { ort = it }, fabUnten = 96.dp)
                             tab == 1 -> BestandSeite(ort, { ort = it })
                             tab == 2 -> StandorteAnsicht(ort, mitAuswahl = false, kopf = {
                                 Column {
@@ -155,7 +155,7 @@ fun App() {
                             }) { fz -> a.fahrzeugOffen = fz.id }
                             else -> einstellungen()
                         }
-                        val ueberfaellig = remember(d, ort) { d.uebersicht(ort.ifEmpty { null }).count { it.status == Status.UEBERFAELLIG } }
+                        val ueberfaellig = remember(d) { d.uebersicht(null).count { it.status == Status.UEBERFAELLIG } }
                         TabLeiste(tab, ueberfaellig,
                             Modifier.align(Alignment.BottomCenter)) { tab = it; a.fahrzeugOffen = null }
                     }
@@ -235,6 +235,11 @@ fun App() {
                     if (ziel != null) { ort = ziel; a.meldung(info) }
                 })
             }
+            store.speicherFehler?.let { m ->
+                AlertDialog(onDismissRequest = { store.speicherFehler = null }, title = { Text("Nicht gespeichert") }, text = { Text(m) },
+                    confirmButton = { TextButton(onClick = { store.erneutSpeichern() }) { Text("Erneut versuchen") } },
+                    dismissButton = { TextButton(onClick = { store.speicherFehler = null }) { Text("Später") } })
+            }
             meldung?.let { m ->
                 AlertDialog(onDismissRequest = { meldung = null }, text = { Text(m) }, confirmButton = { TextButton(onClick = { meldung = null }) { Text("OK") } })
             }
@@ -242,40 +247,30 @@ fun App() {
     }
 }
 
-/** Schwebende Tab-Leiste wie im Prototyp */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Untere Navigationsleiste nach Material 3 (Android: Beschriftung immer sichtbar) */
 @Composable
 private fun TabLeiste(tab: Int, ueberfaellig: Int, modifier: Modifier, onWahl: (Int) -> Unit) {
     val eintraege = listOf(
         Triple("Übersicht", Symbole.uebersicht, 0), Triple("Bestand", Symbole.bestand, 1),
         Triple("Standorte", Symbole.standorte, 2), Triple("Einstellungen", Symbole.einstellungen, 3)
     )
-    Row(
-        modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 12.dp).fillMaxWidth().height(66.dp)
-            .shadow(12.dp, RoundedCornerShape(33.dp))
-            .clip(RoundedCornerShape(33.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
-            .border(1.dp, P.farben.rand, RoundedCornerShape(33.dp))
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    NavigationBar(modifier.fillMaxWidth(), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
         eintraege.forEach { (t, icon, i) ->
-            val an = tab == i
-            val farbe = if (an) P.farben.akzent else MaterialTheme.colorScheme.onSurfaceVariant
-            // Nur Symbole – Beschriftung allein beim gewählten Eintrag
-            Column(
-                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp))
-                    .selectable(an, onClick = { onWahl(i) }, role = androidx.compose.ui.semantics.Role.Tab),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
-            ) {
-                BadgedBox(badge = { if (i == 0 && ueberfaellig > 0) Badge(containerColor = P.farben.ziegelrot, contentColor = Color.White) { Text("$ueberfaellig") } }) {
-                    Box(
-                        Modifier.clip(RoundedCornerShape(50)).background(if (an) P.farben.akzent.copy(alpha = 0.14f) else Color.Transparent)
-                            .padding(horizontal = 14.dp, vertical = 3.dp)
-                    ) { Icon(icon, t, tint = farbe, modifier = Modifier.size(24.dp)) }
-                }
-                if (an) Text(t, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = farbe, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
-            }
+            NavigationBarItem(
+                selected = tab == i,
+                onClick = { onWahl(i) },
+                icon = {
+                    BadgedBox(badge = {
+                        if (i == 0 && ueberfaellig > 0) Badge(containerColor = P.farben.ziegelrot, contentColor = Color.White) { Text("$ueberfaellig") }
+                    }) { Icon(icon, null) }
+                },
+                label = { Text(t, maxLines = 1) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = P.farben.akzent, selectedTextColor = P.farben.akzent,
+                    indicatorColor = P.farben.akzent.copy(alpha = 0.16f),
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant, unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            )
         }
     }
 }
@@ -295,7 +290,7 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
         Triple("standorte", "Standorte", Symbole.standorte), Triple("einstellungen", "Einstellungen", Symbole.einstellungen)
     )
     fun badge(s: String) = when (s) {
-        "uebersicht" -> d.uebersicht(o).count { it.status == Status.UEBERFAELLIG }
+        "uebersicht" -> d.uebersicht(null).count { it.status == Status.UEBERFAELLIG }
         "kalmat" -> d.geraete.count { (o == null || it.lagerort == o) && it.istFaellig }
         "fahrzeuge" -> d.fahrzeuge.filter { o == null || it.lagerort == o }.sumOf { it.faelligAnzahl }
         "feuer" -> d.feuerloescher.count { (o == null || it.lagerort == o) && it.istFaellig }
@@ -321,8 +316,6 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
                 }
                 Text("  PrüfMal", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
-            Text("LAGERORT", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            LagerChips(ort, d.lagerorte, onOrt)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 seiten.forEach { (k, t, icon) ->
                     val an = k == seite

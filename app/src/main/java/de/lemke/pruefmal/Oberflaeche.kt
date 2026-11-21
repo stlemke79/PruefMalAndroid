@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -535,10 +536,10 @@ fun EintragInhalt(e: Eintrag, pfeil: Boolean = false) {
             // Foto statt Symbol, wenn eins hinterlegt ist
             androidx.compose.foundation.Image(vorschau.asImageBitmap(), null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
-        } else SymbolKachel(e.art.symbol, e.status)
+        } else MiniPlakette(e.monat, punktFarbe(e.status))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(e.titel, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(e.titel, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 e.marke?.let { MarkenChip(it); Text("  ·  ", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Text(e.unter, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -706,26 +707,28 @@ fun LagerChips(gewaehlt: String, orte: List<String>, onWahl: (String) -> Unit) {
     }
 }
 
+/** Kopf der Übersicht: Jahres-Plakette, daneben überfällig / bald fällig / in Ordnung (antippen = filtern) */
 @Composable
-fun Zaehler(ueber: Int, bald: Int, ok: Int, filter: Status?, onFilter: (Status?) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        listOf(Triple(ueber, "Überfällig", Status.UEBERFAELLIG), Triple(bald, "Fällig", Status.FAELLIG), Triple(ok, "In Ordnung", Status.OK))
-            .forEach { (n, t, s) ->
-                val an = filter == s
-                val f = punktFarbe(s)
-                val alpha by androidx.compose.animation.core.animateFloatAsState(if (filter == null || an) 1f else 0.55f, label = "zaehler")
-                Box(
-                    Modifier.weight(1f).graphicsLayer { this.alpha = alpha }.clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .clickable { onFilter(if (an) null else s) }
-                ) {
-                    Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp)) {
-                        Text("$n", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = f)
-                        Text(t, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun Zaehler(ueber: Int, bald: Int, ok: Int, filter: Status?, monate: Monatszustaende = emptyMap(), onFilter: (Status?) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        PlaketteAnsicht(YM.now().year, monate, Modifier.size(150.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(Triple(ueber, "überfällig", Status.UEBERFAELLIG), Triple(bald, "bald fällig", Status.FAELLIG), Triple(ok, "in Ordnung", Status.OK))
+                .forEach { (n, t, s) ->
+                    val an = filter == s
+                    val f = punktFarbe(s)
+                    val alpha by androidx.compose.animation.core.animateFloatAsState(if (filter == null || an) 1f else 0.5f, label = "zaehler")
+                    Column(
+                        Modifier.graphicsLayer { this.alpha = alpha }.clip(RoundedCornerShape(10.dp))
+                            .selectable(an, onClick = { onFilter(if (an) null else s) }, role = androidx.compose.ui.semantics.Role.Tab)
+                            .heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        Text("$n", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = f, maxLines = 1, lineHeight = 32.sp)
+                        Text(t, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Box(Modifier.padding(top = 3.dp).size(22.dp, 3.dp).clip(RoundedCornerShape(50)).background(if (an) f else Color.Transparent))
                     }
-                    if (an) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(28.dp, 3.dp).clip(RoundedCornerShape(50)).background(f))
                 }
-            }
+        }
     }
 }
 
@@ -763,11 +766,14 @@ fun RundKnopf(icon: androidx.compose.ui.graphics.vector.ImageVector, beschreibun
 }
 
 @Composable
-fun PlusMenue(ort: String) {
+fun PlusMenue(ort: String, fab: Boolean = false) {
     val a = LokaleAktionen.current
     var offen by remember { mutableStateOf(false) }
     Box {
-        RundKnopf(Icons.Filled.Add, "Eintrag hinzufügen") { offen = true }
+        // Android: Anlegen über den runden Knopf unten rechts (Floating Action Button)
+        if (fab) FloatingActionButton(onClick = { offen = true }, containerColor = P.farben.akzent, contentColor = P.farben.aufAkzent) {
+            Icon(Icons.Filled.Add, "Eintrag hinzufügen")
+        } else RundKnopf(Icons.Filled.Add, "Eintrag hinzufügen") { offen = true }
         DropdownMenu(offen, { offen = false }) {
             DropdownMenuItem(text = { Text("Kal-Mat") }, onClick = { offen = false; a.neuesGeraet(ort) })
             DropdownMenuItem(text = { Text("Fahrzeug") }, onClick = { offen = false; a.fahrzeugAnlegen(ort) })
@@ -791,12 +797,14 @@ fun ToastAnzeige(text: String?, modifier: Modifier = Modifier) {
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-fun UebersichtSeite(ort: String, onOrt: (String) -> Unit) {
+fun UebersichtSeite(ort: String, onOrt: (String) -> Unit, fabUnten: androidx.compose.ui.unit.Dp = 16.dp) {
     val ctx = LocalContext.current
     val store = remember { Store.get(ctx) }
     var filter by remember { mutableStateOf<Status?>(null) }
     val daten = store.daten
-    val alle = remember(daten, ort) { daten.uebersicht(ort.ifEmpty { null }) }
+    // Übersicht zeigt immer alle Lagerorte (Lagerort-Filter gibt es im Bestand)
+    val alle = remember(daten) { daten.uebersicht(null) }
+    val monate = remember(alle) { plakettenMonate(alle) }
     val liste = filter?.let { f -> alle.filter { it.status == f } } ?: alle.filter { it.status == Status.UEBERFAELLIG || it.status == Status.FAELLIG }
     val titel = when (filter) {
         Status.UEBERFAELLIG -> "Überfällig"
@@ -804,12 +812,12 @@ fun UebersichtSeite(ort: String, onOrt: (String) -> Unit) {
         Status.OK -> "In Ordnung"
         else -> "Überfällig und bald fällig"
     }
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp)) {
-        item { GrosserTitel("Übersicht") { PlusMenue(ort) } }
-        item { Box(Modifier.padding(vertical = 8.dp)) { LagerChips(ort, store.daten.lagerorte, onOrt) } }
+        item { GrosserTitel("Übersicht") }
         item {
             Box(Modifier.padding(vertical = 8.dp)) {
-                Zaehler(alle.count { it.status == Status.UEBERFAELLIG }, alle.count { it.status == Status.FAELLIG }, alle.count { it.status == Status.OK }, filter) { filter = it }
+                Zaehler(alle.count { it.status == Status.UEBERFAELLIG }, alle.count { it.status == Status.FAELLIG }, alle.count { it.status == Status.OK }, filter, monate) { filter = it }
             }
         }
         if (liste.isEmpty()) {
@@ -822,6 +830,8 @@ fun UebersichtSeite(ort: String, onOrt: (String) -> Unit) {
         }
         zeitGruppen(liste)
         item { Hinweis("Nach rechts wischen: ${"Abgegeben / Geprüft / Eingesteuert"} · nach links: Prüfdatum / Abgegeben · lange drücken für mehr") }
+    }
+    Box(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = fabUnten)) { PlusMenue(ort, fab = true) }
     }
 }
 
