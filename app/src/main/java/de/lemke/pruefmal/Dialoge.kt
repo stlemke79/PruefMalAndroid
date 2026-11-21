@@ -173,14 +173,59 @@ fun Abschnitt(titel: String) {
     )
 }
 
-/** Vollbild-Dialog mit Kopfzeile Abbrechen / Titel / Sichern */
+/** true = Inhalt steht in der rechten Spalte (Tablet/Foldable) statt als Dialog */
+val LokaleSpalte = androidx.compose.runtime.compositionLocalOf { false }
+
+/** Wie AlertDialog – auf großen Bildschirmen aber direkt in der rechten Spalte */
+@Composable
+fun SpaltenDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null
+) {
+    if (!LokaleSpalte.current) {
+        AlertDialog(onDismissRequest = onDismissRequest, confirmButton = confirmButton, dismissButton = dismissButton, title = title, text = text)
+        return
+    }
+    androidx.activity.compose.BackHandler(onBack = onDismissRequest)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        title?.let { ProvideTextStyle(MaterialTheme.typography.headlineSmall) { it() } }
+        text?.let { ProvideTextStyle(MaterialTheme.typography.bodyMedium) { it() } }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            dismissButton?.invoke()
+            confirmButton()
+        }
+    }
+}
+
+/** Vollbild-Dialog mit Kopfzeile Abbrechen / Titel / Sichern – auf großen Bildschirmen in der rechten Spalte */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorRahmen(
     titel: String, sichernAktiv: Boolean = true, onAbbrechen: () -> Unit, onSichern: () -> Unit,
     inhalt: @Composable ColumnScope.() -> Unit
 ) {
+    if (LokaleSpalte.current) {
+        androidx.activity.compose.BackHandler(onBack = onAbbrechen)
+        EditorInhalt(titel, sichernAktiv, onAbbrechen, onSichern, inhalt)
+        return
+    }
     Dialog(onDismissRequest = onAbbrechen, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        EditorInhalt(titel, sichernAktiv, onAbbrechen, onSichern, inhalt)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditorInhalt(
+    titel: String, sichernAktiv: Boolean, onAbbrechen: () -> Unit, onSichern: () -> Unit,
+    inhalt: @Composable ColumnScope.() -> Unit
+) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
@@ -199,7 +244,6 @@ fun EditorRahmen(
                 )
             }
         }
-    }
 }
 
 // MARK: Foto
@@ -752,7 +796,7 @@ fun ErinnerungDialog(onFertig: () -> Unit) {
     var e by remember { mutableStateOf(Erinnerungen.einstellung) }
     val optionen = listOf(-1, 0, 1, 2, 3, 6)
     fun name(v: Int) = when (v) { -1 -> "Aus"; 0 -> "Im Fälligkeitsmonat"; 1 -> "1 Monat vorher"; else -> "$v Monate vorher" }
-    AlertDialog(
+    SpaltenDialog(
         onDismissRequest = onFertig,
         title = { Text("Erinnerungen") },
         text = {
@@ -829,7 +873,7 @@ fun ExportDialog(startOrt: String, onFertig: () -> Unit) {
         }
     }
 
-    AlertDialog(
+    SpaltenDialog(
         onDismissRequest = onFertig,
         title = { Text("Exportieren") },
         text = {
@@ -885,7 +929,7 @@ fun SperreDialog(onFertig: () -> Unit) {
     var minuten by remember { mutableStateOf(Sperre.minuten(ctx)) }
     val gesichert = remember { Sperre.geraetGesichert(ctx) }
     val stufen = listOf(0 to "Sofort", 1 to "Nach 1 Minute", 5 to "Nach 5 Minuten", 15 to "Nach 15 Minuten")
-    AlertDialog(
+    SpaltenDialog(
         onDismissRequest = onFertig,
         title = { Text("App-Sperre") },
         text = {

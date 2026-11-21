@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -164,18 +165,13 @@ fun App() {
             }
 
             // MARK: Dialoge (einmal an der Wurzel)
-            a.geraetEdit?.let { e -> key(e.first.id) { GeraetEditor(e.first, e.second) { a.geraetEdit = null } } }
-            a.feuerEdit?.let { e -> key(e.first.id) { FeuerEditor(e.first, e.second) { a.feuerEdit = null } } }
-            a.pruefungEdit?.let { e -> key(e.first.id) { PruefungEditor(e.first, e.second) { a.pruefungEdit = null } } }
+            // Tablet/Foldable (≥ 840 dp): Editoren stehen rechts in der Spalte (TabletAnsicht), sonst Vollbild-Dialog
+            val grossesLayout = LocalConfiguration.current.screenWidthDp >= 840 && d.lagerorte.isNotEmpty()
+            if (!grossesLayout) EditorSpalte()
             a.pruefungAbgabe?.let { p -> AbgabeDialog({ o -> a.pruefungAbgabeSichern(p, o); a.pruefungAbgabe = null }, { a.pruefungAbgabe = null }) }
             a.loeschenPruefung?.let { p ->
                 BestaetigenDialog("Prüfung löschen?", "„${p.titel}“ wird endgültig gelöscht.", "Löschen",
                     { store.pruefungLoeschen(p); a.loeschenPruefung = null }, { a.loeschenPruefung = null })
-            }
-            a.fahrzeugEdit?.let { v -> key(v.id) { FahrzeugEditor(v) { a.fahrzeugEdit = null } } }
-            a.fristEdit?.let { e ->
-                val v = d.fahrzeuge.firstOrNull { it.id == e.first.id } ?: e.first
-                key(v.id + e.second.id) { FristEditor(v, e.second) { a.fristEdit = null } }
             }
             a.fristAbgabe?.let { e ->
                 val v = d.fahrzeuge.firstOrNull { it.id == e.first.id } ?: e.first
@@ -244,6 +240,23 @@ fun App() {
                 AlertDialog(onDismissRequest = { meldung = null }, text = { Text(m) }, confirmButton = { TextButton(onClick = { meldung = null }) { Text("OK") } })
             }
         }
+    }
+}
+
+/** Der gerade offene Editor (Kal-Mat, Feuerlöscher, Prüfung, Fahrzeug, Frist) */
+@Composable
+private fun EditorSpalte() {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    val a = LokaleAktionen.current
+    val d = store.daten
+    a.geraetEdit?.let { e -> key(e.first.id) { GeraetEditor(e.first, e.second) { a.geraetEdit = null } } }
+    a.feuerEdit?.let { e -> key(e.first.id) { FeuerEditor(e.first, e.second) { a.feuerEdit = null } } }
+    a.pruefungEdit?.let { e -> key(e.first.id) { PruefungEditor(e.first, e.second) { a.pruefungEdit = null } } }
+    a.fahrzeugEdit?.let { v -> key(v.id) { FahrzeugEditor(v) { a.fahrzeugEdit = null } } }
+    a.fristEdit?.let { e ->
+        val v = d.fahrzeuge.firstOrNull { it.id == e.first.id } ?: e.first
+        key(v.id + e.second.id) { FristEditor(v, e.second) { a.fristEdit = null } }
     }
 }
 
@@ -336,9 +349,10 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
             }
         }
         val offen = a.fahrzeugOffen
-        val karteRechts = seite == "standorte" && offen == null && dreiSpalten
-        val nurDetail = offen != null && !dreiSpalten
-        if (!nurDetail) Box(if (offen != null || karteRechts) Modifier.width(440.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
+        val editor = a.geraetEdit != null || a.feuerEdit != null || a.pruefungEdit != null || a.fahrzeugEdit != null || a.fristEdit != null
+        val karteRechts = seite == "standorte" && offen == null && !editor && dreiSpalten
+        val nurDetail = (offen != null || editor) && !dreiSpalten
+        if (!nurDetail) Box(if (offen != null || editor || karteRechts) Modifier.width(440.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
             when (seite) {
                 "kalmat" -> BestandSeite(ort, onOrt, Bereich.KALMAT)
                 "fahrzeuge" -> BestandSeite(ort, onOrt, Bereich.FAHRZEUGE)
@@ -350,7 +364,12 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
                 else -> UebersichtSeite(ort, onOrt)
             }
         }
-        if (offen != null) {
+        if (editor) {
+            // Bearbeiten rechts in der Spalte statt als Vollbild-Dialog (Liste bleibt sichtbar)
+            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.background)) {
+                CompositionLocalProvider(LokaleSpalte provides true) { EditorSpalte() }
+            }
+        } else if (offen != null) {
             Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface)) {
                 FahrzeugSeite(offen) { a.fahrzeugOffen = null }
             }
@@ -421,7 +440,25 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp)) {
+    // Tablet/Foldable: Unterseiten (Abgleich, Backup …) rechts neben der Liste statt als Dialog
+    val breit = LocalConfiguration.current.screenWidthDp >= 840
+    val unterseiteOffen = syncOffen || backupOffen || erinnerungOffen || sperreOffen || exportMenue || kalenderOffen || fzExport
+    fun alleZu() { syncOffen = false; backupOffen = false; erinnerungOffen = false; sperreOffen = false; exportMenue = false; kalenderOffen = false; fzExport = false }
+    val unterseiten = @Composable {
+        if (syncOffen) SyncDialog { syncOffen = false }
+        if (backupOffen) BackupDialog { backupOffen = false }
+        if (erinnerungOffen) ErinnerungDialog { erinnerungOffen = false }
+        if (sperreOffen) SperreDialog { sperreOffen = false }
+        if (exportMenue) ExportDialog(ort) { exportMenue = false }
+        if (kalenderOffen) KalenderDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { kalenderOffen = false }
+        if (fzExport) FahrzeugExportDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { tab, pdf ->
+            fzExport = false
+            if (tab != null) teilen(tab, pdf)
+        }
+    }
+    Row(Modifier.fillMaxSize()) {
+    Column((if (breit && unterseiteOffen) Modifier.width(440.dp) else Modifier.weight(1f)).fillMaxHeight()
+        .verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp)) {
         GrosserTitel("Einstellungen")
         Gruppe("Lagerorte") {
             d.lagerorte.forEach { o ->
@@ -431,29 +468,29 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
             Zeile("Neuer Lagerort …", trenner = false) { a.neuerOrt = true }
         }
         Gruppe("Daten") {
-            Zeile("Abgleich-Ordner", syncWert) { syncOffen = true }
-            Zeile("Backup", "") { backupOffen = true }
+            Zeile("Abgleich-Ordner", syncWert) { alleZu(); syncOffen = true }
+            Zeile("Backup", "") { alleZu(); backupOffen = true }
             Zeile("Importieren", "CSV, Excel, PDF", onClick = onImport)
             if (store.letzterImportAnzahl > 0) Zeile("Letzten Import rückgängig (${store.letzterImportAnzahl})", rot = true) {
                 store.importRueckgaengig(); a.meldung("Letzter Import wurde entfernt")
             }
-            Zeile("Exportieren", "Excel, PDF, CSV") { exportMenue = true }
+            Zeile("Exportieren", "Excel, PDF, CSV") { alleZu(); exportMenue = true }
             Zeile("Termine für Outlook", ".ics") {
                 imHintergrund { val f = Export.ics(ctx, d.termine(null)); haupt.post { Export.teilen(ctx, f) } }
             }
-            Zeile("Fahrzeuge exportieren", trenner = false) { fzExport = true }
+            Zeile("Fahrzeuge exportieren", trenner = false) { alleZu(); fzExport = true }
         }
         Gruppe("Sicherheit") {
-            Zeile("App-Sperre", Sperre.zusammenfassung(ctx), trenner = false) { sperreOffen = true }
+            Zeile("App-Sperre", Sperre.zusammenfassung(ctx), trenner = false) { alleZu(); sperreOffen = true }
         }
         Gruppe("Erinnerungen") {
-            Zeile("Wann erinnern", Erinnerungen.einstellung.zusammenfassung) { erinnerungOffen = true }
+            Zeile("Wann erinnern", Erinnerungen.einstellung.zusammenfassung) { alleZu(); erinnerungOffen = true }
             Zeile("Mitteilungen", if (Erinnerungen.darf(ctx)) "erlaubt" else "aus – erlauben") {
                 val i = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
                 try { ctx.startActivity(i) } catch (_: Exception) {}
             }
-            Zeile("Kalender", if (Kalender.aktiv(ctx)) "an" else "aus", trenner = false) { kalenderOffen = true }
+            Zeile("Kalender", if (Kalender.aktiv(ctx)) "an" else "aus", trenner = false) { alleZu(); kalenderOffen = true }
         }
         Gruppe("Fristen") {
             Zeile("F-Fristen", "F5 → F4 … F1")
@@ -480,16 +517,14 @@ private fun EinstellungenSeite(ort: String, onImport: () -> Unit, darstellung: S
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 
-    if (syncOffen) SyncDialog { syncOffen = false }
-    if (backupOffen) BackupDialog { backupOffen = false }
-    if (erinnerungOffen) ErinnerungDialog { erinnerungOffen = false }
-    if (sperreOffen) SperreDialog { sperreOffen = false }
-    if (exportMenue) ExportDialog(ort) { exportMenue = false }
-    if (kalenderOffen) KalenderDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { kalenderOffen = false }
-    if (fzExport) FahrzeugExportDialog(ort.ifEmpty { d.lagerorte.firstOrNull() ?: "" }) { tab, pdf ->
-        fzExport = false
-        if (tab != null) teilen(tab, pdf)
+    if (breit && unterseiteOffen) {
+        Box(Modifier.weight(1f).fillMaxHeight().padding(start = 12.dp, top = 8.dp, bottom = 8.dp)
+            .clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surface)) {
+            CompositionLocalProvider(LokaleSpalte provides true) { unterseiten() }
+        }
     }
+    }
+    if (!breit) unterseiten()
     ortLoeschen?.let { o ->
         BestaetigenDialog("Lagerort löschen?", "„$o“ wird entfernt.", "Löschen", { store.ortLoeschen(o); ortLoeschen = null }, { ortLoeschen = null })
     }
@@ -588,7 +623,7 @@ private fun SyncDialog(onSchliessen: () -> Unit) {
             }
         }
     }
-    AlertDialog(
+    SpaltenDialog(
         onDismissRequest = onSchliessen,
         title = { Text("Abgleich") },
         text = {
@@ -652,7 +687,7 @@ private fun KalenderDialog(ort: String, onSchliessen: () -> Unit) {
         onSchliessen()
     }
 
-    AlertDialog(
+    SpaltenDialog(
         onDismissRequest = onSchliessen,
         title = { Text("Kalender") },
         text = {
@@ -705,7 +740,7 @@ private fun BackupDialog(onSchliessen: () -> Unit) {
     fun zeit(ms: Long) = fmtDatum(ms, lang = true) + " " + Formate.text(Formate.uhrzeit, ms)
     val naechster = Backup.naechsterTermin()
 
-    AlertDialog(
+    SpaltenDialog(
         onDismissRequest = onSchliessen,
         title = { Text("Backup") },
         text = {
@@ -789,7 +824,7 @@ private fun FahrzeugExportDialog(ort: String, onFertig: (ExportTabelle?, Boolean
         return if (g.size == 1) Export.fahrzeug(g[0]) else Export.fahrzeuge("${if (alleOrte) "Alle Lagerorte" else ort} - Fahrzeuge", g)
     }
 
-    AlertDialog(
+    SpaltenDialog(
         onDismissRequest = { onFertig(null, true) },
         title = { Text("Fahrzeuge exportieren") },
         text = {
