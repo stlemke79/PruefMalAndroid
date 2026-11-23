@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -136,7 +137,7 @@ fun PlaketteAnsicht(jahr: Int, monate: Monatszustaende, modifier: Modifier = Mod
 @Composable
 fun MiniPlakette(monat: YM?, farbe: Color) {
     val ring by animateColorAsState(farbe, label = "miniPlakette")
-    Box(Modifier.size(46.dp).border(4.dp, ring, CircleShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(46.dp).border(4.dp, ring, CircleShape).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(monat?.let { "%02d".format(it.month) } ?: "–", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 17.sp)
             monat?.let {

@@ -358,7 +358,7 @@ private fun TabletAnsicht(ort: String, onOrt: (String) -> Unit, seite: String, o
                 "fahrzeuge" -> BestandSeite(ort, onOrt, Bereich.FAHRZEUGE)
                 "feuer" -> BestandSeite(ort, onOrt, Bereich.FEUER)
                 "pruefungen" -> BestandSeite(ort, onOrt, Bereich.PRUEFUNGEN)
-                "standorte" -> StandorteAnsicht(ort, mitAuswahl = false, kopf = { GrosserTitel("Standorte") }, karteZeigen = !dreiSpalten,
+                "standorte" -> StandorteAnsicht(ort, mitAuswahl = false, kopf = { OrtTitel(ort, d.lagerorte, "Standorte", onOrt) }, karteZeigen = !dreiSpalten,
                     antippen = { fz -> a.fahrzeugOffen = null; a.kartenFokus = fz.id + "|" + System.nanoTime() }) { fz -> a.fahrzeugOffen = fz.id }
                 "einstellungen" -> einstellungen()
                 else -> UebersichtSeite(ort, onOrt)

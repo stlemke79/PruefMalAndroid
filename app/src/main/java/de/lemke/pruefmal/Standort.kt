@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -234,7 +235,7 @@ fun StandorteAnsicht(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val breit = maxWidth >= 700.dp
-        LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp)) {
             if (kopf != null) item { kopf() }
             if (mitAuswahl) item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -244,25 +245,35 @@ fun StandorteAnsicht(
                 }
             }
             item {
-                if (!karteZeigen) Spacer(Modifier.height(0.dp))
+                if (!karteZeigen) Spacer(Modifier.height(4.dp))
                 else if (pins.isEmpty()) {
                     LeerHinweis(Icons.Filled.Map, "Kein Fahrzeug unterwegs",
                         "Alle Fahrzeuge stehen am Lagerort. Beim „Abgegeben“ einer Frist wird der Standort hier eingetragen.")
                 } else {
-                    Karte(Modifier.height(if (breit) 380.dp else 280.dp)) {
+                    Karte(Modifier.padding(bottom = 10.dp).height(if (breit) 380.dp else 280.dp)) {
                         StandortKarte(pins, fokus, Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)))
                     }
                 }
             }
-            items(liste, key = { it.id }) { f ->
+            items(liste.size, key = { liste[it].id }) { i ->
+                val f = liste[i]
                 val s = f.standort
-                val farbe = if (s.amLagerort) MaterialTheme.colorScheme.primary else P.farben.stahlblau
+                // grau am Lagerort, farbig nur unterwegs
+                val farbe = if (s.amLagerort) MaterialTheme.colorScheme.onSurfaceVariant else P.farben.stahlblau
+                // eine durchgehende Karte wie in den anderen Listen (oben/unten gerundet, Trennlinien)
+                val form = when {
+                    liste.size == 1 -> RoundedCornerShape(14.dp)
+                    i == 0 -> RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)
+                    i == liste.size - 1 -> RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
+                    else -> RoundedCornerShape(0.dp)
+                }
                 val ortText = if (s.amLagerort) "am Lagerort ${f.lagerort}" else s.ort
                 val icon = when { s.amLagerort -> Icons.Filled.Home; s.hatKoordinaten -> Icons.Filled.Place; else -> Icons.Filled.LocationOff }
-                Karte(Modifier.clickable {
+                Column(Modifier.clip(form).background(MaterialTheme.colorScheme.surface).clickable {
                     if (antippen != null) antippen(f)
                     else if (s.hatKoordinaten && !s.amLagerort) fokus = f.id + "|" + System.nanoTime()
                 }) {
+                    if (i > 0) HorizontalDivider(color = P.farben.rand, modifier = Modifier.padding(start = 46.dp))
                     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(icon, null, tint = farbe, modifier = Modifier.size(26.dp))
                         Spacer(Modifier.width(10.dp))
@@ -289,7 +300,7 @@ fun StandorteAnsicht(
                 }
             }
             item {
-                Column(Modifier.padding(top = 8.dp)) {
+                Column(Modifier.padding(top = 14.dp)) {
                     Button(onClick = { mail(liste) }, enabled = liste.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Filled.Email, null); Text("  Übersicht per E-Mail senden")
                     }

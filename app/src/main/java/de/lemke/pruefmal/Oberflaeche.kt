@@ -26,6 +26,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
@@ -267,7 +270,6 @@ fun relativText(m: YM?): String {
         d < -1 -> "seit ${-d} Mon."
         d == -1 -> "seit 1 Mon."
         d == 0 -> "diesen Monat"
-        d == 1 -> "nächsten Monat"
         else -> "in $d Mon."
     }
 }
@@ -516,6 +518,8 @@ fun Plakette(text: String, status: Status, onClick: (() -> Unit)? = null) {
     Box(
         Modifier.clip(RoundedCornerShape(50)).background(plaketteFarbe(status))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .semantics { contentDescription = plaketteVorlesen(text) }
+            .heightIn(min = if (onClick != null) 32.dp else 0.dp)
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(text, color = statusFarbe(status), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -531,12 +535,24 @@ fun EintragInhalt(e: Eintrag, pfeil: Boolean = false) {
     val vorschau = produceState(fotoId?.let { Fotos.ausCache(it) }, fotoId, store.fotoVersion) {
         value = fotoId?.let { id -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Fotos.vorschau(ctx, id) } }
     }.value
-    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (vorschau != null) {
-            // Foto statt Symbol, wenn eins hinterlegt ist
-            androidx.compose.foundation.Image(vorschau.asImageBitmap(), null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
-        } else MiniPlakette(e.monat, punktFarbe(e.status))
+    val anteil = e.anteil()
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp)
+            .semantics(mergeDescendants = true) {
+                if (anteil != null) stateDescription = "${(anteil * 100).toInt()} Prozent der Gültigkeit verstrichen"
+            }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // immer die Plakette vorn (Monat auf einen Blick); ein Foto sitzt klein unten rechts
+        Box {
+            MiniPlakette(e.monat, punktFarbe(e.status))
+            if (vorschau != null) androidx.compose.foundation.Image(
+                vorschau.asImageBitmap(), null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(20.dp)
+                    .clip(CircleShape).border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+            )
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(e.titel, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -544,7 +560,7 @@ fun EintragInhalt(e: Eintrag, pfeil: Boolean = false) {
                 e.marke?.let { MarkenChip(it); Text("  ·  ", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Text(e.unter, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            e.anteil()?.let { FortschrittsBalken(it, statusFarbe(e.status), Modifier.padding(top = 6.dp)) }
+            anteil?.let { FortschrittsBalken(it, statusFarbe(e.status), Modifier.padding(top = 6.dp)) }
         }
         Spacer(Modifier.width(6.dp))
         Column(horizontalAlignment = Alignment.End) {
@@ -1029,4 +1045,16 @@ private fun FahrzeugKnopf(text: String, gefuellt: Boolean, mod: Modifier, klick:
         mod.heightIn(min = 50.dp).clip(RoundedCornerShape(50)).background(if (gefuellt) P.farben.akzent else P.farben.fuellung).clickable(onClick = klick),
         contentAlignment = Alignment.Center
     ) { Text(text, color = if (gefuellt) P.farben.aufAkzent else P.farben.akzent, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
+}
+
+/** „F3 −9“ → „F3, seit 9 Monaten überfällig“ (für TalkBack) */
+fun plaketteVorlesen(text: String): String {
+    val teile = text.split(" ", limit = 2)
+    if (teile.size != 2) return text
+    val n = teile[1].replace("−", "-").toIntOrNull() ?: return text
+    return when {
+        n < 0 -> "${teile[0]}, seit ${-n} ${if (n == -1) "Monat" else "Monaten"} überfällig"
+        n == 0 -> "${teile[0]}, diesen Monat fällig"
+        else -> "${teile[0]}, fällig in $n ${if (n == 1) "Monat" else "Monaten"}"
+    }
 }
