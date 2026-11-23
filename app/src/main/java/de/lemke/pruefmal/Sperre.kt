@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.sp
 object Sperre {
     var gesperrt by mutableStateOf(false)
         private set
+    /** Klartext-Fehler für den Sperrbildschirm (z. B. wenn die Abfrage nicht erscheinen kann) */
+    var fehler by mutableStateOf<String?>(null)
+        private set
     private var hintergrundSeit: Long? = null
     private var laeuft = false
     private var gestartet = false
@@ -70,17 +73,18 @@ object Sperre {
         if (Build.VERSION.SDK_INT >= 33) a.setRecentsScreenshotEnabled(!an(a))
     }
 
-    fun inHintergrund() { hintergrundSeit = System.currentTimeMillis() }
+    fun inHintergrund() { if (!laeuft) hintergrundSeit = System.currentTimeMillis() }
 
     /** in onStart: ggf. sperren und gleich die Abfrage zeigen */
     fun imVordergrund(a: Activity) {
         if (!an(a) || !geraetGesichert(a)) { gesperrt = false; return }
         val seit = hintergrundSeit
         if (seit != null && System.currentTimeMillis() - seit >= minuten(a) * 60_000L) gesperrt = true
-        if (gesperrt) entsperren(a)
+        // erst zeigen, wenn das Fenster steht (in onStart direkt würde die Abfrage sofort wieder geschlossen)
+        if (gesperrt && !laeuft) a.window.decorView.post { entsperren(a) }
     }
 
-    private fun freigeben() { gesperrt = false; hintergrundSeit = null }
+    private fun freigeben() { gesperrt = false; hintergrundSeit = null; fehler = null }
 
     fun entsperren(a: Activity) {
         if (laeuft || !gesperrt) return
@@ -94,7 +98,12 @@ object Sperre {
                     .build()
                     .authenticate(CancellationSignal(), a.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) { laeuft = false; freigeben() }
-                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) { laeuft = false }
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                            laeuft = false
+                            // Abbrechen durch den Nutzer ist kein Fehler; alles andere im Klartext zeigen
+                            if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED && errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED)
+                                fehler = errString?.toString() ?: "Entsperren nicht möglich (Fehler $errorCode)"
+                        }
                     })
             } else {
                 @Suppress("DEPRECATION")
@@ -104,6 +113,7 @@ object Sperre {
             }
         } catch (e: Exception) {
             laeuft = false
+            fehler = "Die Abfrage konnte nicht geöffnet werden: ${e.message ?: e.javaClass.simpleName}"
             android.util.Log.e("PruefMal", "Sperre", e)
         }
     }
@@ -120,6 +130,7 @@ fun SperrAnsicht(onEntsperren: () -> Unit) {
         Text("PrüfMal ist gesperrt", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Text("Mit Fingerabdruck, Gesicht oder Geräte-PIN entsperren.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Sperre.fehler?.let { Spacer(Modifier.height(10.dp)); Text(it, color = P.farben.ziegelrot, fontSize = 14.sp) }
         Spacer(Modifier.height(24.dp))
         Button(onClick = onEntsperren, colors = ButtonDefaults.buttonColors(containerColor = P.farben.akzent, contentColor = P.farben.aufAkzent)) {
             Text("Entsperren", fontWeight = FontWeight.SemiBold)
