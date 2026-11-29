@@ -68,7 +68,11 @@ data class Eintrag(
     val sortierung: Int get() = sortIndex ?: monat?.index ?: Int.MAX_VALUE
 }
 
-fun fristName(id: String) = if (id == "CO") "CO-Prüfung" else id
+fun fristName(id: String) = when (id) {
+    "CO" -> "CO-Prüfung"
+    "HEFT" -> "Heftprüfung"
+    else -> id
+}
 
 private fun marke(ab: Long?, ein: Long?): Marke? = ab?.let { Marke(true, it) } ?: ein?.let { Marke(false, it) }
 
