@@ -12,8 +12,8 @@ android {
         applicationId = "de.lemke.pruefmal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 50
-        versionName = "4.10"
+        versionCode = 51
+        versionName = "4.11"
     }
 
     // Fester Schlüssel im Projekt: jede gebaute Version (PC oder GitHub) lässt sich über die alte installieren

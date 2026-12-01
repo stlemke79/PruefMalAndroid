@@ -177,6 +177,98 @@ fun FahrzeugAbgabeDialog(fz: Fahrzeug, start: Frist?, onFertig: () -> Unit) {
     )
 }
 
+// MARK: Ort nachträglich ändern – alle zusammen abgegebenen Fristen, Kartenpunkt neu
+
+@Composable
+fun OrtAendernDialog(fz: Fahrzeug, onFertig: () -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    val start = remember { fz.standort }
+    var ort by remember { mutableStateOf(if (start.ort == "unbekannt") "" else start.ort) }
+    var koord by remember { mutableStateOf(if (start.lat != null && start.lon != null) start.lat to start.lon else null) }
+    var bekannterOrt by remember { mutableStateOf<String?>(if (koord != null) ort else null) }
+    var sucht by remember { mutableStateOf(false) }
+    var hinweis by remember { mutableStateOf<String?>(null) }
+    var ohnePunkt by remember { mutableStateOf(false) }   // Ort nicht gefunden → zweites Tippen sichert ohne Kartenpunkt
+
+    fun holen() {
+        sucht = true
+        Geo.position(ctx) { l ->
+            if (l == null) {
+                sucht = false
+                hinweis = if (Geo.hatRecht(ctx)) "Standort konnte nicht ermittelt werden (GPS an?). Bitte Ort eintippen."
+                else "Kein Zugriff auf den Standort – bitte erlauben oder Ort eintippen."
+                return@position
+            }
+            thread {
+                val text = Geo.adresse(ctx, l.latitude, l.longitude) ?: "%.5f, %.5f".format(Locale.US, l.latitude, l.longitude)
+                Geo.nachHaupt { koord = l.latitude to l.longitude; bekannterOrt = text; ort = text; sucht = false; hinweis = null; ohnePunkt = false }
+            }
+        }
+    }
+    val erlaubnis = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (Geo.hatRecht(ctx)) holen() else hinweis = "Kein Zugriff auf den Standort – Ort bitte eintippen."
+    }
+
+    fun sichern() {
+        val text = ort.trim()
+        sucht = true
+        thread {
+            val k = koord ?: if (ohnePunkt) null else Geo.koordinate(ctx, text)
+            Geo.nachHaupt {
+                sucht = false
+                if (k == null && !ohnePunkt) {
+                    hinweis = "„$text“ wurde auf der Karte nicht gefunden. Genauer eintippen (z. B. mit Stadt) – oder ohne Kartenpunkt sichern."
+                    ohnePunkt = true
+                    return@nachHaupt
+                }
+                val aktuell = store.daten.fahrzeuge.firstOrNull { it.id == fz.id }
+                if (aktuell != null) {
+                    val ids = aktuell.standort.fristen.toSet()
+                    aktuell.fristen.filter { it.id in ids && it.abgegebenAm != null }.forEach { fr ->
+                        store.fristSpeichern(fz.id, fr.copy(abgabeOrt = text, abgabeLat = k?.first, abgabeLon = k?.second))
+                    }
+                }
+                onFertig()
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!sucht) onFertig() },
+        title = { Text("Ort ändern – ${fz.name}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(ort, { v -> ort = v; ohnePunkt = false; if (v != bekannterOrt) { koord = null; bekannterOrt = null } },
+                    label = { Text("Ort, z. B. Burg oder Kaserne") }, modifier = Modifier.fillMaxWidth())
+                OutlinedButton(
+                    onClick = {
+                        if (Geo.hatRecht(ctx)) holen()
+                        else erlaubnis.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    },
+                    enabled = !sucht, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                ) {
+                    if (sucht) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Filled.MyLocation, null)
+                    Text("  Aktuellen Standort übernehmen")
+                }
+                koord?.let { (a, b) ->
+                    Text("%.5f, %.5f".format(Locale.US, a, b), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+                Text(hinweis ?: "Gilt für alle dort abgegebenen Fristen (${start.fristen.joinToString(", ") { fristName(it) }}). Beim Sichern sucht die App den Ort neu für die Karte.",
+                    style = MaterialTheme.typography.bodySmall, color = if (hinweis != null) P.farben.ziegelrot else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = ::sichern, enabled = !sucht && ort.isNotBlank()) {
+                Text(if (ohnePunkt) "Ohne Kartenpunkt sichern" else "Sichern", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = { TextButton(onClick = onFertig, enabled = !sucht) { Text("Abbrechen") } }
+    )
+}
+
 // MARK: Reiter „Standorte“
 
 @Composable
@@ -191,6 +283,7 @@ fun StandorteAnsicht(
     var empfaenger by remember { mutableStateOf(ui.getString("zugfuehrerMail", "") ?: "") }
     var empfaengerDialog by remember { mutableStateOf(false) }
     var fokus by remember { mutableStateOf<String?>(null) }
+    var ortAendern by remember { mutableStateOf<Fahrzeug?>(null) }
 
     if (!mitAuswahl) alleOrte = ort.isEmpty()      // Lagerort kommt von außen ("" = alle)
     val fahrzeuge = store.daten.fahrzeuge
@@ -294,6 +387,9 @@ fun StandorteAnsicht(
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                        if (!s.amLagerort) IconButton(onClick = { ortAendern = f }) {
+                            Icon(Icons.Filled.EditLocation, "Ort ändern", tint = MaterialTheme.colorScheme.primary)
+                        }
                         IconButton(onClick = { mail(listOf(f)) }) { Icon(Icons.Filled.Email, "Per E-Mail senden", tint = MaterialTheme.colorScheme.primary) }
                         IconButton(onClick = { onFahrzeug(f) }) { Icon(Icons.Filled.ChevronRight, "Fristen öffnen") }
                     }
@@ -307,12 +403,14 @@ fun StandorteAnsicht(
                     TextButton(onClick = { empfaengerDialog = true }) {
                         Text("Empfänger (Zugführer): " + empfaenger.ifEmpty { "nicht festgelegt" }, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    Text("Antippen zeigt das Fahrzeug auf der Karte. Mehrere Adressen mit Komma trennen – möglichst die dienstliche Adresse verwenden.",
+                    Text("Antippen zeigt das Fahrzeug auf der Karte, der Stift ändert den Ort. Mehrere Adressen mit Komma trennen – möglichst die dienstliche Adresse verwenden.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
     }
+
+    ortAendern?.let { f -> OrtAendernDialog(f) { ortAendern = null } }
 
     if (empfaengerDialog) {
         var text by remember { mutableStateOf(empfaenger) }
