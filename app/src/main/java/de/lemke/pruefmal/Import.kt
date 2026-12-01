@@ -407,7 +407,7 @@ object Import {
         var fz = Fahrzeug(lagerort = ort ?: "", name = name.ifEmpty { "Importiertes Fahrzeug" }, kennzeichen = kennzeichen)
         val inDatei = mutableSetOf<String>()
         for (z in t.zeilen.drop(kopfIndex + 1)) {
-            val id = wert(z, sFrist).uppercase()
+            val id = fristId(wert(z, sFrist))
             if (id.isEmpty() || istKopf(z)) continue
             inDatei += id
             val iv = intervall(wert(z, sInt))

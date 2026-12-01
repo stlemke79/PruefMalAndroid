@@ -638,7 +638,7 @@ fun FristEditor(fz: Fahrzeug, start: Frist, onFertig: () -> Unit) {
     val ctx = LocalContext.current
     val store = remember { Store.get(ctx) }
     var fr by remember { mutableStateOf(start) }
-    EditorRahmen("${fr.id} – ${fz.anzeigeName}", onAbbrechen = onFertig, onSichern = { store.fristSpeichern(fz.id, fr); onFertig() }) {
+    EditorRahmen("${fristName(fr.id)} – ${fz.anzeigeName}", onAbbrechen = onFertig, onSichern = { store.fristSpeichern(fz.id, fr); onFertig() }) {
         Abschnitt("Frist")
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Aktiv", modifier = Modifier.weight(1f)); Switch(fr.aktiv, { fr = fr.copy(aktiv = it) })

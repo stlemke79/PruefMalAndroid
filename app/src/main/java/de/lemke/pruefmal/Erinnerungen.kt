@@ -107,34 +107,75 @@ object Erinnerungen {
         val vorZeit = LocalTime.now().isBefore(LocalTime.of(e.stunde, e.minute))
         var neu = false
 
+        // fällige, noch nicht gemeldete Termine sammeln …
+        data class Faellig(val t: Termin, val monat: YM, val vor: Int, val schluessel: String)
+        val faellig = mutableListOf<Faellig>()
         for (t in d.termine(null)) {
             for ((monat, vor) in termine(t)) try {
-                val vorwarnung = vor > 0
                 val tag = LocalDate.of(monat.year, monat.month, e.tag)
                 if (heute.isBefore(tag)) continue
                 if (tag == heute && vorZeit) continue
                 if (ChronoUnit.DAYS.between(tag, heute) > 6) continue          // ältere nicht nachholen
                 val schluessel = "${t.id}-${monat.year}-${monat.month}-v$vor"
                 if (schluessel in gesendet) continue
-
-                val titel = when (t.art) {
-                    Art.KALMAT -> if (vorwarnung) "Kal.-Mat ${wannText(vor)} fällig – abgeben (${t.lagerort})" else "Kal.-Mat jetzt fällig (${t.lagerort})"
-                    Art.FEUER -> "Feuerlöscher ${wannText(vor)} prüfen (${t.lagerort})"
-                    Art.FRIST -> "${wannText(vor).replaceFirstChar { it.uppercase() }} fällig: ${t.titel}"
-                    Art.PRUEFUNG -> "${t.detail.ifEmpty { "Prüfung" }} ${wannText(vor)} fällig (${t.lagerort})"
-                }
-                val text = listOf(t.titel, "Prüfung ${t.monat.short}", t.detail).filter { it.isNotEmpty() }.distinct().joinToString(" · ")
-                senden(ctx, schluessel.hashCode(), titel, text)
-                gesendet += schluessel
-                neu = true
+                faellig += Faellig(t, monat, vor, schluessel)
             } catch (ex: Exception) {
                 // ein fehlerhafter Termin darf die übrigen Erinnerungen nicht verhindern
             }
         }
+
+        // … und zusammengefasst melden: Fahrzeuge je Fahrzeug, alles andere je Lagerort und Art
+        fun undListe(n: List<String>) = if (n.size <= 1) n.firstOrNull() ?: "" else n.dropLast(1).joinToString(", ") + " und " + n.last()
+        fun aufzaehlen(teile: List<String>, max: Int = 4) =
+            teile.take(max).joinToString(" · ") + if (teile.size > max) " · + ${teile.size - max} weitere" else ""
+
+        val gruppen = faellig.groupBy { f ->
+            val wer = when (val z = f.t.ziel) {
+                is Ziel.FristZiel -> "fz|${z.fahrzeugId}"
+                else -> "${f.t.art}|${f.t.lagerort}"
+            }
+            "$wer|${f.monat.index}|${f.vor}"
+        }
+        for ((gruppe, liste) in gruppen) try {
+            val erst = liste.first()
+            val vor = erst.vor
+            val wann = wannText(vor)
+            val ort = erst.t.lagerort
+            val faelligAm = erst.monat.adding(vor).short
+            val (titel, text) = when (erst.t.art) {
+                Art.FRIST -> {
+                    val fzId = (erst.t.ziel as Ziel.FristZiel).fahrzeugId
+                    val fz = d.fahrzeuge.firstOrNull { it.id == fzId }
+                    val fristen = liste.map { (it.t.ziel as Ziel.FristZiel).frist }
+                    val name = fz?.name ?: erst.t.titel.substringAfter(" – ")
+                    "$name: ${undListe(fristen.map { fristName(it.id) })} $wann fällig" to
+                        (listOf(ort, fristen.joinToString(", ") { "${fristName(it.id)} (${Frist.intervallText(it.intervall)})" }, "fällig $faelligAm") +
+                            listOfNotNull(fz?.kennzeichen?.takeIf { it.isNotEmpty() })).joinToString(" · ")
+                }
+                Art.KALMAT -> if (liste.size == 1)
+                    (if (vor > 0) "Kal.-Mat $wann fällig – abgeben ($ort)" else "Kal.-Mat jetzt fällig ($ort)") to
+                        listOf(erst.t.titel, "Prüfung $faelligAm", erst.t.detail).filter { it.isNotEmpty() }.joinToString(" · ")
+                else (if (vor > 0) "${liste.size} Kal.-Mat $wann fällig – abgeben ($ort)" else "${liste.size} Kal.-Mat jetzt fällig ($ort)") to
+                    "Prüfung $faelligAm: " + aufzaehlen(liste.map { it.t.titel }.sorted())
+                Art.FEUER -> if (liste.size == 1)
+                    "Feuerlöscher $wann prüfen ($ort)" to listOf(erst.t.titel, "Prüfung $faelligAm", erst.t.detail).filter { it.isNotEmpty() }.joinToString(" · ")
+                else "${liste.size} Feuerlöscher $wann prüfen ($ort)" to
+                    "Prüfung $faelligAm: " + aufzaehlen(liste.map { it.t.detail.ifEmpty { it.t.titel } }.sorted())
+                Art.PRUEFUNG -> if (liste.size == 1)
+                    "${erst.t.detail.ifEmpty { "Prüfung" }} $wann fällig ($ort)" to "${erst.t.titel} – fällig $faelligAm"
+                else "${liste.size} Prüfungen $wann fällig ($ort)" to
+                    "Fällig $faelligAm: " + aufzaehlen(liste.map { if (it.t.detail.isEmpty()) it.t.titel else "${it.t.titel} (${it.t.detail})" }.sorted())
+            }
+            senden(ctx, gruppe.hashCode(), titel, text, ort)
+            liste.forEach { gesendet += it.schluessel }
+            neu = true
+        } catch (ex: Exception) {
+            // eine fehlerhafte Gruppe darf die übrigen nicht verhindern
+        }
         if (neu) prefs.edit().putStringSet("gesendet", gesendet.toList().takeLast(500).toSet()).apply()
     }
 
-    private fun senden(ctx: Context, id: Int, titel: String, text: String) {
+    private fun senden(ctx: Context, id: Int, titel: String, text: String, gruppe: String) {
         val oeffnen = PendingIntent.getActivity(
             ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE
@@ -146,6 +187,7 @@ object Erinnerungen {
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(oeffnen)
             .setAutoCancel(true)
+            .setGroup("pruefmal-$gruppe")            // pro Lagerort gestapelt
             .build()
         try {
             NotificationManagerCompat.from(ctx).notify(id, n)

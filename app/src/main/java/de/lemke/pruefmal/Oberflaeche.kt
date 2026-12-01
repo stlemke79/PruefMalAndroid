@@ -74,6 +74,13 @@ fun fristName(id: String) = when (id) {
     else -> id
 }
 
+/** Rückweg für den Import: „CO-Prüfung“ → CO, „Heftprüfung“ → HEFT, sonst Großbuchstaben */
+fun fristId(name: String): String = when (val n = name.trim().uppercase()) {
+    "CO-PRÜFUNG", "CO-PRUEFUNG" -> "CO"
+    "HEFTPRÜFUNG", "HEFTPRUEFUNG", "HEFT-PRÜFUNG" -> "HEFT"
+    else -> n
+}
+
 private fun marke(ab: Long?, ein: Long?): Marke? = ab?.let { Marke(true, it) } ?: ein?.let { Marke(false, it) }
 
 fun eintragVon(g: Geraet, mitOrt: Boolean = true): Eintrag {

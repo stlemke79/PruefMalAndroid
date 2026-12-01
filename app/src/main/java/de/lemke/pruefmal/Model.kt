@@ -484,7 +484,7 @@ fun Daten.termine(ort: String?): List<Termin> {
         for (fr in fz.fristen) {
             if (!fr.aktiv || fr.abgegebenAm != null || fz.zaehltStunden(fr)) continue   // Stunden-Fristen haben kein Datum
             val n = fr.naechste ?: continue
-            t += Termin("v-${fz.id}-${fr.id}", Art.FRIST, "${fr.id} – ${fz.anzeigeName}", Frist.intervallText(fr.intervall),
+            t += Termin("v-${fz.id}-${fr.id}", Art.FRIST, "${fristName(fr.id)} – ${fz.anzeigeName}", Frist.intervallText(fr.intervall),
                 fz.lagerort, n, fr.status, fr.intervall > 1, Ziel.FristZiel(fz.id, fr))
         }
     }

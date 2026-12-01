@@ -103,9 +103,9 @@ object Export {
                     Status.OK -> "ok"
                     else -> ""
                 }
-                if (fz.zaehltStunden(fr)) listOf(fr.id, fr.stundenIntervall?.let { "alle $it h" } ?: "–", fr.eingesteuertAm?.let { fmtDatum(it) } ?: "",
+                if (fz.zaehltStunden(fr)) listOf(fristName(fr.id), fr.stundenIntervall?.let { "alle $it h" } ?: "–", fr.eingesteuertAm?.let { fmtDatum(it) } ?: "",
                     stundenText(fr.letzteStunden), stundenText(fr.naechsteStunden), st)
-                else listOf(fr.id, Frist.intervallText(fr.intervall), fr.eingesteuertAm?.let { fmtDatum(it) } ?: "",
+                else listOf(fristName(fr.id), Frist.intervallText(fr.intervall), fr.eingesteuertAm?.let { fmtDatum(it) } ?: "",
                     fr.letzte?.short ?: "", fr.naechste?.short ?: "", st)
             },
             status = aktive.map { fz.status(it) }
@@ -153,7 +153,7 @@ object Export {
                 zeilen += listOf(
                     if (n == 0) "$name\n${f.lagerort}" + (if (s.amLagerort) "" else "\nStandort: ${s.ort}") +
                         (if (f.betriebsstunden) "\nStand ${stundenText(f.stundenStand)}" else "") else "",
-                    fr.id, if (f.zaehltStunden(fr)) (fr.stundenIntervall?.let { "alle $it h" } ?: "–") else Frist.intervallText(fr.intervall),
+                    fristName(fr.id), if (f.zaehltStunden(fr)) (fr.stundenIntervall?.let { "alle $it h" } ?: "–") else Frist.intervallText(fr.intervall),
                     fr.eingesteuertAm?.let { fmtDatum(it) } ?: "",
                     if (f.zaehltStunden(fr)) stundenText(fr.letzteStunden) else fr.letzte?.short ?: "",
                     if (f.zaehltStunden(fr)) stundenText(fr.naechsteStunden) else fr.naechste?.short ?: "",

@@ -406,7 +406,7 @@ fun FahrzeugAnsicht(fz: Fahrzeug, onBearbeiten: () -> Unit, onFrist: (Frist) -> 
                         StatusStreifen(fr.status)
                         Spacer(Modifier.width(10.dp))
                         if (breit) {
-                            Zelle(fr.id, 0.7f, fett = true)
+                            Zelle(fristName(fr.id), 0.9f, fett = true)
                             Zelle(Frist.intervallText(fr.intervall), 1.1f)
                             Zelle(fr.letzte?.short ?: "", 0.7f)
                             Zelle(fr.naechste?.short ?: "", 0.7f, fett = true)
@@ -415,7 +415,7 @@ fun FahrzeugAnsicht(fz: Fahrzeug, onBearbeiten: () -> Unit, onFrist: (Frist) -> 
                         } else {
                             Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(fr.id, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                    Text(fristName(fr.id), fontWeight = FontWeight.Bold, fontSize = 17.sp)
                                     Text("  ${Frist.intervallText(fr.intervall)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                                     StatusMitOrt(fr.status, fr.abgegebenAm, fr.abgabeOrt)
                                 }
